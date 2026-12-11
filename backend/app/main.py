@@ -23,6 +23,7 @@ from .schemas import (
     CopilotIngestOut,
     CopilotSessionOut,
     CopilotStatusOut,
+    DemoResetOut,
     EscalateRequest,
     EscalationLogOut,
     EscalationStatusOut,
@@ -53,7 +54,7 @@ from .schemas import (
     TelemetryTickOut,
     UserOut,
 )
-from .seed import seed_database
+from .seed import reset_demo_data, seed_database
 from .services.auth_service import (
     authenticate_user,
     create_access_token,
@@ -419,6 +420,24 @@ def telemetry_tick(
         shipments=[_serialize_shipment(s) for s in db.query(Shipment).all()],
         advancedIds=res["advancedIds"],
         deliveredIds=res["deliveredIds"],
+    )
+
+
+@app.post("/api/demo/reset", response_model=DemoResetOut)
+def demo_reset(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    reset_demo_data(db, preserve_users=True)
+    invalidate_rag_cache()
+    items_by_sku = {i.sku: i for i in db.query(InventoryItem).all()}
+    orders = db.query(PurchaseOrder).order_by(PurchaseOrder.id.desc()).all()
+    return DemoResetOut(
+        hubs=[_serialize_hub(h) for h in db.query(Hub).all()],
+        shipments=[_serialize_shipment(s) for s in db.query(Shipment).all()],
+        inventory=[_serialize_inventory(i) for i in db.query(InventoryItem).all()],
+        exceptions=[_serialize_exception(e) for e in db.query(ExceptionRecord).all()],
+        purchaseOrders=[PurchaseOrderOut(**serialize_po(po, items_by_sku.get(po.sku))) for po in orders],
     )
 
 

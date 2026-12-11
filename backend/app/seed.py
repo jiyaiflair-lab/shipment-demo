@@ -1,6 +1,16 @@
 from sqlalchemy.orm import Session
 
-from .models import ExceptionRecord, Hub, InventoryItem, KnowledgeDocument, Shipment, User
+from .models import (
+    CopilotSession,
+    EscalationLog,
+    ExceptionRecord,
+    Hub,
+    InventoryItem,
+    KnowledgeDocument,
+    PurchaseOrder,
+    Shipment,
+    User,
+)
 from .services.auth_service import hash_password
 
 EUROPEAN_HUBS = [
@@ -265,6 +275,223 @@ EUROPEAN_SHIPMENTS = [
             {"label": "e-CMR Signed at Lyon DC", "time": "Dec 08, 10:42", "state": "done"},
         ],
     },
+    {
+        "id": "SHP-4130",
+        "order_ref": "PO-EU-8478",
+        "cargo": "mRNA Stability Sample Boxes (EU GDP)",
+        "category": "Cold-Chain",
+        "mode": "Road",
+        "carrier": "DHL Freight EuroCold",
+        "origin_id": "IT-MIL",
+        "origin": "Milan Cold Hub",
+        "dest_id": "FR-LYS",
+        "destination": "Lyon",
+        "status": "Mitigated",
+        "risk_score": 26,
+        "confidence": 93,
+        "value_eur": 132000,
+        "planned_eta": "Dec 10, 13:00",
+        "predicted_eta": "Dec 10, 12:30",
+        "delay_hours": 0.0,
+        "sla_remaining_hrs": 28,
+        "temperature": "3.2°C (EU GDP Verified)",
+        "weather_signal": "Fréjus Tunnel traffic normalized after morning clear",
+        "ai_summary": "Mitigation approved: Switched from Mont Blanc queue to Fréjus express freight lane; thermal holdover nominal.",
+        "risk_drivers": [
+            {"factor": "Alpine Tunnel Slot Optimization", "impact": 18},
+            {"factor": "Active Cold-Chain Monitoring", "impact": 10},
+        ],
+        "mitigations": [],
+        "milestones": [
+            {"label": "Validated at Milan Cold Hub", "time": "Dec 09, 06:15", "state": "done"},
+            {"label": "Turin A32 Bypass Gate", "time": "Dec 09, 10:20", "state": "done"},
+            {"label": "Fréjus Tunnel Transit", "time": "Live · 11:45", "state": "active"},
+            {"label": "Lyon Cold DC Dock 4", "time": "AI Est. Dec 10, 12:30", "state": "upcoming"},
+        ],
+    },
+    {
+        "id": "SHP-4131",
+        "order_ref": "PO-EU-8481",
+        "cargo": "Solar Inverter Power Stacks",
+        "category": "Industrial",
+        "mode": "Road",
+        "carrier": "Dachser European Logistics",
+        "origin_id": "ES-MAD",
+        "origin": "Madrid Dry Port",
+        "dest_id": "FR-LYS",
+        "destination": "Lyon",
+        "status": "In Transit",
+        "risk_score": 22,
+        "confidence": 92,
+        "value_eur": 84000,
+        "planned_eta": "Dec 11, 18:00",
+        "predicted_eta": "Dec 11, 17:20",
+        "delay_hours": 0.0,
+        "sla_remaining_hrs": 32,
+        "temperature": "Ambient (17°C)",
+        "weather_signal": "Clear AP-7 Mediterranean freight corridor",
+        "ai_summary": "Normal AP-7 speed profile via Zaragoza–Perpignan; zero border bottleneck.",
+        "risk_drivers": [
+            {"factor": "Perpignan Customs Auto-Pass", "impact": 12},
+        ],
+        "mitigations": [],
+        "milestones": [
+            {"label": "Dispatched from Madrid Dry Port", "time": "Dec 09, 14:00", "state": "done"},
+            {"label": "Zaragoza Logistics Platform", "time": "Live Telemetry", "state": "active"},
+            {"label": "Le Perthus EU Border Gate", "time": "Est. Dec 11, 04:00", "state": "upcoming"},
+            {"label": "Lyon Receiving Terminal", "time": "AI Est. Dec 11, 17:20", "state": "upcoming"},
+        ],
+    },
+    {
+        "id": "SHP-4132",
+        "order_ref": "PO-EU-8484",
+        "cargo": "Marine Automation Switchgear",
+        "category": "Electronics",
+        "mode": "Ocean",
+        "carrier": "Unifeeder Baltic Line",
+        "origin_id": "DE-HAM",
+        "origin": "Hamburg",
+        "dest_id": "PL-GDN",
+        "destination": "Gdańsk",
+        "status": "In Transit",
+        "risk_score": 31,
+        "confidence": 90,
+        "value_eur": 108000,
+        "planned_eta": "Dec 11, 20:00",
+        "predicted_eta": "Dec 11, 20:00",
+        "delay_hours": 0.0,
+        "sla_remaining_hrs": 38,
+        "temperature": "Ambient",
+        "weather_signal": "Moderate Baltic breeze (16 kts) near Kiel Canal",
+        "ai_summary": "Feeder vessel cleared Kiel Canal locks on schedule; Gdańsk Deepwater Container Terminal slot confirmed.",
+        "risk_drivers": [
+            {"factor": "Kiel Canal Lock Window", "impact": 20},
+            {"factor": "Baltic Swell Advisory", "impact": 14},
+        ],
+        "mitigations": [],
+        "milestones": [
+            {"label": "Loaded at Hamburg Waltershof", "time": "Dec 09, 09:00", "state": "done"},
+            {"label": "Kiel Canal Transit Complete", "time": "Dec 09, 16:30", "state": "done"},
+            {"label": "Southern Baltic Sea Leg", "time": "Live AIS Signal", "state": "active"},
+            {"label": "Gdańsk DCT Berth Discharge", "time": "Est. Dec 11, 20:00", "state": "upcoming"},
+        ],
+    },
+    {
+        "id": "SHP-4133",
+        "order_ref": "PO-EU-8402",
+        "cargo": "Sterile Surgical Sensor Kits",
+        "category": "Pharma",
+        "mode": "Air",
+        "carrier": "DHL Air Cargo EU",
+        "origin_id": "IT-MIL",
+        "origin": "Milan Cold Hub",
+        "dest_id": "DE-FRA",
+        "destination": "Frankfurt Hub",
+        "status": "Delivered",
+        "risk_score": 6,
+        "confidence": 99,
+        "value_eur": 162000,
+        "planned_eta": "Dec 08, 19:00",
+        "predicted_eta": "Dec 08, 18:45",
+        "delay_hours": 0.0,
+        "sla_remaining_hrs": 0,
+        "temperature": "4.0°C (Verified)",
+        "weather_signal": "Clear",
+        "ai_summary": "Delivered 15 minutes early at Frankfurt Perishable Center with intact temperature telemetry.",
+        "risk_drivers": [],
+        "mitigations": [],
+        "milestones": [
+            {"label": "Milan Malpensa Cargo Gate", "time": "Dec 08, 14:10", "state": "done"},
+            {"label": "Flight BCS-408 Airborne", "time": "Dec 08, 16:20", "state": "done"},
+            {"label": "Delivered & Verified at Frankfurt Hub", "time": "Dec 08, 18:45", "state": "done"},
+        ],
+    },
+    {
+        "id": "SHP-4134",
+        "order_ref": "PO-EU-8489",
+        "cargo": "EV Thermal Pump Assemblies",
+        "category": "Auto Components",
+        "mode": "Road",
+        "carrier": "Raben Group Europe",
+        "origin_id": "BE-ANR",
+        "origin": "Antwerp",
+        "dest_id": "PL-GDN",
+        "destination": "Gdańsk",
+        "status": "At Risk",
+        "risk_score": 74,
+        "confidence": 87,
+        "value_eur": 119000,
+        "planned_eta": "Dec 11, 10:00",
+        "predicted_eta": "Dec 11, 21:00",
+        "delay_hours": 11.0,
+        "sla_remaining_hrs": 19,
+        "temperature": "Ambient",
+        "weather_signal": "Crosswind gust warning + A2 Elbe bridge lane closure",
+        "ai_summary": "Magdeburg Elbe bridge construction and German–Polish border truck queue push delivery 11h past Gdańsk assembly SLA.",
+        "risk_drivers": [
+            {"factor": "A2 Elbe Bridge Single-Lane Bottleneck", "impact": 44},
+            {"factor": "Frankfurt (Oder) Border Queue", "impact": 34},
+            {"factor": "Antwerp Gate Dwell (11.5h)", "impact": 22},
+        ],
+        "mitigations": [
+            {
+                "id": "MIT-6",
+                "label": "Divert via Northern A20 / Szczecin Coastal Corridor",
+                "etaDelta": "-7.5 hrs",
+                "newPredictedEta": "Dec 11, 13:30",
+                "newRiskScore": 31,
+                "costDelta": "+€310",
+                "recommended": True,
+            },
+            {
+                "id": "MIT-7",
+                "label": "Air-Charter Split Critical 50% Batch (BRU → GDN)",
+                "etaDelta": "-10.5 hrs",
+                "newPredictedEta": "Dec 11, 10:30",
+                "newRiskScore": 15,
+                "costDelta": "+€1,420",
+                "recommended": False,
+            },
+        ],
+        "milestones": [
+            {"label": "Released at Antwerp-Bruges Yard", "time": "Dec 09, 07:30", "state": "done"},
+            {"label": "E34 Venlo Cross-Border Gate", "time": "Dec 09, 13:45", "state": "active"},
+            {"label": "Berlin Ring Bypass Checkpost", "time": "Est. Dec 10, 18:00", "state": "upcoming"},
+            {"label": "Gdańsk Assembly Receiving", "time": "AI Est. Dec 11, 21:00", "state": "upcoming"},
+        ],
+    },
+    {
+        "id": "SHP-4135",
+        "order_ref": "PO-EU-8492",
+        "cargo": "High-Purity Pharma Excipients",
+        "category": "Cold-Chain",
+        "mode": "Road",
+        "carrier": "Kuehne+Nagel Pharma",
+        "origin_id": "DE-FRA",
+        "origin": "Frankfurt Hub",
+        "dest_id": "FR-LYS",
+        "destination": "Lyon",
+        "status": "In Transit",
+        "risk_score": 21,
+        "confidence": 95,
+        "value_eur": 93000,
+        "planned_eta": "Dec 11, 16:00",
+        "predicted_eta": "Dec 11, 15:40",
+        "delay_hours": 0.0,
+        "sla_remaining_hrs": 26,
+        "temperature": "5.1°C (EU GDP 2–8°C)",
+        "weather_signal": "Clear A5 / A36 Alsace corridor",
+        "ai_summary": "Smooth upper-Rhine express transit; temperature telemetry holding steady at 5.1°C.",
+        "risk_drivers": [
+            {"factor": "Rhine-Rhône Toll Telemetry", "impact": 10},
+        ],
+        "mitigations": [],
+        "milestones": [
+            {"label": "GDP Release at Frankfurt Cargo Hub", "time": "Dec 09, 08:20", "state": "done"},
+            {"label": "Mulhouse A36 Cross-Border Scan", "time": "Live Telemetry", "state": "active"},
+            {"label": "Lyon Cold DC Quarantine Check", "time": "Est. Dec 11, 15:40", "state": "upcoming"},
+        ],
+    },
 ]
 
 EUROPEAN_INVENTORY = [
@@ -315,8 +542,8 @@ EUROPEAN_INVENTORY = [
         "status": "Watch",
         "stockout_in_days": 10.6,
         "ai_confidence": 88,
-        "po_drafted": False,
-        "forecast_note": "Upcoming Lombardy biologics wave increases weekly consumption by 22%. Reorder within 48h to stay above EU-GDP safety floor.",
+        "po_drafted": True,
+        "forecast_note": "Upcoming Lombardy biologics wave increases weekly consumption by 22%. Draft PO queued for supplier dispatch.",
         "series": [
             {"week": "W-6", "actual": 340, "forecast": None, "low": None, "high": None},
             {"week": "W-5", "actual": 355, "forecast": None, "low": None, "high": None},
@@ -391,6 +618,85 @@ EUROPEAN_INVENTORY = [
             {"week": "W+3", "actual": None, "forecast": 166, "low": 146, "high": 188},
             {"week": "W+4", "actual": None, "forecast": 160, "low": 138, "high": 184},
         ],
+    },
+    {
+        "sku": "SKU-510",
+        "name": "Cold-Chain Telemetry Data Loggers",
+        "warehouse": "Rotterdam Cold Terminal",
+        "category": "Electronics",
+        "current_stock": 75,
+        "safety_stock": 140,
+        "reorder_point": 200,
+        "daily_burn": 19,
+        "lead_time_days": 4,
+        "unit_cost": 46,
+        "recommended_reorder": 300,
+        "supplier": "Sensitech Europe BV",
+        "status": "Stockout Risk",
+        "stockout_in_days": 3.9,
+        "ai_confidence": 92,
+        "po_drafted": True,
+        "forecast_note": "Replenishment PO ordered with Sensitech Europe BV; mark received once Rotterdam dock checks in +300 units.",
+        "series": [
+            {"week": "W-6", "actual": 108, "forecast": None, "low": None, "high": None},
+            {"week": "W-5", "actual": 115, "forecast": None, "low": None, "high": None},
+            {"week": "W-4", "actual": 120, "forecast": None, "low": None, "high": None},
+            {"week": "W-3", "actual": 124, "forecast": None, "low": None, "high": None},
+            {"week": "W-2", "actual": 129, "forecast": None, "low": None, "high": None},
+            {"week": "W-1", "actual": 133, "forecast": 133, "low": 133, "high": 133},
+            {"week": "W+1", "actual": None, "forecast": 142, "low": 130, "high": 156},
+            {"week": "W+2", "actual": None, "forecast": 148, "low": 134, "high": 164},
+            {"week": "W+3", "actual": None, "forecast": 144, "low": 128, "high": 162},
+            {"week": "W+4", "actual": None, "forecast": 139, "low": 122, "high": 158},
+        ],
+    },
+    {
+        "sku": "SKU-824",
+        "name": "SiC Power MOSFET Modules 1200V",
+        "warehouse": "Madrid Dry Port",
+        "category": "Auto Components",
+        "current_stock": 420,
+        "safety_stock": 350,
+        "reorder_point": 500,
+        "daily_burn": 42,
+        "lead_time_days": 6,
+        "unit_cost": 64,
+        "recommended_reorder": 600,
+        "supplier": "STMicroelectronics Agrate",
+        "status": "Watch",
+        "stockout_in_days": 10.0,
+        "ai_confidence": 90,
+        "po_drafted": False,
+        "forecast_note": "Iberian EV assembly ramp trims safety buffer below 10.5 days; consider baseline reorder before next Monday.",
+        "series": [
+            {"week": "W-6", "actual": 260, "forecast": None, "low": None, "high": None},
+            {"week": "W-5", "actual": 272, "forecast": None, "low": None, "high": None},
+            {"week": "W-4", "actual": 278, "forecast": None, "low": None, "high": None},
+            {"week": "W-3", "actual": 285, "forecast": None, "low": None, "high": None},
+            {"week": "W-2", "actual": 292, "forecast": None, "low": None, "high": None},
+            {"week": "W-1", "actual": 296, "forecast": 296, "low": 296, "high": 296},
+            {"week": "W+1", "actual": None, "forecast": 318, "low": 295, "high": 344},
+            {"week": "W+2", "actual": None, "forecast": 332, "low": 304, "high": 362},
+            {"week": "W+3", "actual": None, "forecast": 325, "low": 294, "high": 358},
+            {"week": "W+4", "actual": None, "forecast": 315, "low": 282, "high": 350},
+        ],
+    },
+]
+
+EUROPEAN_PURCHASE_ORDERS = [
+    {
+        "sku": "SKU-118",
+        "supplier": "va-Q-tec Würzburg AG",
+        "quantity": 900,
+        "total_eur": 9900,
+        "status": "Drafted",
+    },
+    {
+        "sku": "SKU-510",
+        "supplier": "Sensitech Europe BV",
+        "quantity": 300,
+        "total_eur": 13800,
+        "status": "Ordered",
     },
 ]
 
@@ -469,6 +775,42 @@ EUROPEAN_EXCEPTIONS = [
         "escalated_at": "Yesterday, 22:22 CET",
         "default_chat_message": "✅ [SHP-4084] Bypassed Brussels Ring bottleneck; arrived on time.",
     },
+    {
+        "id": "EXC-304",
+        "shipment_id": "SHP-4134",
+        "title": "A2 Elbe Bridge Bottleneck + Border Truck Queue (+11h)",
+        "severity": "Warning",
+        "status": "Open",
+        "sla_timer": "19h 00m left",
+        "detected_at": "Today, 12:15 CET",
+        "nlp_entities": ["Corridor: Antwerp-Gdańsk", "Carrier: Raben", "Delay: +11h"],
+        "description": "Magdeburg A2 construction slowdown combined with Frankfurt (Oder) queue impacts Gdańsk EV thermal pump line.",
+        "rag_actions": [
+            {"action": "Reroute Raben convoy via Northern A20 / Szczecin corridor", "citation": "TEN-T Playbook ANR-LYS", "recovery": "Saves ~7.5h transit", "confidence": 88},
+        ],
+        "chat_channel": "#ops-eu-escalations",
+        "escalated": False,
+        "escalated_at": None,
+        "default_chat_message": "⚠️ [SHP-4134] Antwerp → Gdańsk delayed +11h at A2 Elbe bridge. Recommend approving A20 northern bypass.",
+    },
+    {
+        "id": "EXC-305",
+        "shipment_id": "SHP-4129",
+        "title": "Dense Freezing Fog Along A31 Metz–Luxembourg",
+        "severity": "Warning",
+        "status": "Open",
+        "sla_timer": "26h 30m left",
+        "detected_at": "Today, 09:40 CET",
+        "nlp_entities": ["Corridor: Lyon-Antwerp", "Carrier: Geodis", "Condition: Fog"],
+        "description": "Low-visibility convoy slowdown coincides with mandatory EU tachograph rest limit near Nancy.",
+        "rag_actions": [
+            {"action": "Advance driver relay swap by 3h at Nancy Hub", "citation": "TEN-T Playbook ANR-LYS", "recovery": "Recovers ~5.5h", "confidence": 90},
+        ],
+        "chat_channel": "#ops-eu-escalations",
+        "escalated": False,
+        "escalated_at": None,
+        "default_chat_message": "🌫️ [SHP-4129] Lyon → Antwerp facing A31 freezing fog (+7.5h risk). Requesting Geodis relay swap at Nancy Hub.",
+    },
 ]
 
 EUROPEAN_KNOWLEDGE = [
@@ -519,6 +861,10 @@ def seed_database(db: Session) -> None:
         for row in EUROPEAN_INVENTORY:
             db.add(InventoryItem(**row))
 
+    if db.query(PurchaseOrder).count() == 0:
+        for row in EUROPEAN_PURCHASE_ORDERS:
+            db.add(PurchaseOrder(**row))
+
     if db.query(ExceptionRecord).count() == 0:
         for row in EUROPEAN_EXCEPTIONS:
             db.add(ExceptionRecord(**row))
@@ -540,3 +886,18 @@ def seed_database(db: Session) -> None:
         )
 
     db.commit()
+
+
+def reset_demo_data(db: Session, preserve_users: bool = True) -> None:
+    """Clear operational tables and re-seed the rich European demo scenario cleanly."""
+    db.query(EscalationLog).delete()
+    db.query(PurchaseOrder).delete()
+    db.query(ExceptionRecord).delete()
+    db.query(InventoryItem).delete()
+    db.query(Shipment).delete()
+    db.query(Hub).delete()
+    db.query(CopilotSession).delete()
+    if not preserve_users:
+        db.query(User).delete()
+    db.commit()
+    seed_database(db)

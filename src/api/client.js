@@ -100,6 +100,7 @@ export const api = {
     }),
   getEuropeRoutes: () => request('/api/routes/europe'),
   tickTelemetry: () => request('/api/telemetry/tick', { method: 'POST' }),
+  resetDemo: () => request('/api/demo/reset', { method: 'POST' }),
   getInventory: () => request('/api/inventory'),
   getForecastModelInfo: () => request('/api/inventory/model-info'),
   forecastAllInventory: () =>

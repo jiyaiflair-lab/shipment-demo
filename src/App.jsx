@@ -174,6 +174,25 @@ export default function App() {
     setActiveTab('overview');
   };
 
+  const handleResetDemo = async () => {
+    if (!backendConnected) return;
+    if (!window.confirm('Reset shipments, inventory, purchase orders, and exceptions back to the clean 12-shipment European demo dataset?')) {
+      return;
+    }
+    try {
+      const res = await api.resetDemo();
+      setHubs(res.hubs);
+      setShipments(res.shipments);
+      setInventory(res.inventory);
+      setExceptions(res.exceptions);
+      setPurchaseOrders(res.purchaseOrders || []);
+      setSelectedShipmentId(null);
+      showToast(`Demo dataset reset (${res.shipments.length} shipments, ${res.inventory.length} SKUs)`);
+    } catch {
+      showToast('Failed to reset demo dataset');
+    }
+  };
+
   const showToast = (message) => {
     setToast(message);
     setTimeout(() => {
@@ -584,6 +603,7 @@ export default function App() {
         backendConnected={backendConnected}
         user={user}
         onLogout={handleLogout}
+        onResetDemo={handleResetDemo}
       />
 
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">

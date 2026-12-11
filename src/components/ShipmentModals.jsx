@@ -4,7 +4,9 @@ import { X, Plus, Upload, Download, Sparkles, AlertCircle, CheckCircle2 } from '
 const SAMPLE_CSV = `cargo,category,mode,carrier,originId,destId,plannedEta,valueEur,temperature,slaRemainingHrs
 mRNA Vaccine Cryo Pallets,Cold-Chain,Road,DHL Freight EuroCold,DE-FRA,IT-MIL,2026-12-12 14:00,195000,Cold-Chain (2–8°C),28
 Industrial Robotics Servos,Industrial,Road,DB Schenker EU,NL-RTM,PL-GDN,2026-12-13 09:30,112000,Ambient (15–25°C),48
-EV Battery Management Units,Electronics,Air,Lufthansa Cargo,FR-LYS,ES-MAD,2026-12-11 18:00,164000,Ambient (15–25°C),24`;
+EV Battery Management Units,Electronics,Air,Lufthansa Cargo,FR-LYS,ES-MAD,2026-12-11 18:00,164000,Ambient (15–25°C),24
+Offshore Turbine Gearbox Parts,Industrial,Ocean,Maersk Europe Feeder,DE-HAM,BE-ANR,2026-12-13 11:00,220000,Ambient (15–25°C),42
+Oncology Vial Cartons,Pharma,Road,Kuehne+Nagel Pharma,IT-MIL,DE-FRA,2026-12-12 08:30,178000,Cold-Chain (2–8°C),20`;
 
 const CATEGORIES = ['Cold-Chain', 'Electronics', 'Automotive', 'Pharma', 'Industrial'];
 const MODES = ['Road', 'Ocean', 'Air'];

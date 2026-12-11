@@ -307,5 +307,13 @@ class TelemetryTickOut(BaseModel):
     deliveredIds: list[str]
 
 
+class DemoResetOut(BaseModel):
+    hubs: list[HubOut]
+    shipments: list[ShipmentOut]
+    inventory: list[InventoryOut]
+    exceptions: list[ExceptionOut]
+    purchaseOrders: list[PurchaseOrderOut]
+
+
 
 

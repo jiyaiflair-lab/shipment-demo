@@ -8,6 +8,7 @@ import {
   Sparkles,
   CheckCircle2,
   LogOut,
+  RotateCcw,
 } from 'lucide-react';
 
 const NAV_ITEMS = [
@@ -27,6 +28,7 @@ export default function Sidebar({
   backendConnected = false,
   user,
   onLogout,
+  onResetDemo,
 }) {
   const getBadge = (id) => {
     if (id === 'risk' && atRiskCount > 0) {
@@ -152,9 +154,21 @@ export default function Sidebar({
             XGBoost risk scorer, demand forecast &amp; pgvector RAG active. Human approval
             required for escalations.
           </p>
-          <div className="mt-2.5 flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-            <CheckCircle2 className="h-3.5 w-3.5 text-indigo-500 dark:text-indigo-400" />
-            Slack webhook escalation linked
+          <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+            <span className="flex items-center gap-1.5">
+              <CheckCircle2 className="h-3.5 w-3.5 text-indigo-500 dark:text-indigo-400" />
+              Slack escalation linked
+            </span>
+            {backendConnected && onResetDemo && (
+              <button
+                onClick={onResetDemo}
+                title="Reset database back to clean 12-shipment demo dataset"
+                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-slate-500 hover:bg-slate-200/70 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+              >
+                <RotateCcw className="h-2.5 w-2.5" />
+                Reset Demo
+              </button>
+            )}
           </div>
         </div>
 
