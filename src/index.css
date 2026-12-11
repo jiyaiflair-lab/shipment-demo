@@ -1,0 +1,110 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    background-color: #f8fafc;
+    color: #0f172a;
+  }
+
+  html.dark body {
+    background-color: #020617;
+    color: #f1f5f9;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle custom scrollbar for operational tables & drawers */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+html.dark ::-webkit-scrollbar-thumb {
+  background: #334155;
+}
+
+html.dark ::-webkit-scrollbar-thumb:hover {
+  background: #475569;
+}
+
+/* Modest Leaflet Control Tower overrides */
+.meridian-map {
+  isolation: isolate;
+  z-index: 0;
+}
+
+.meridian-map .leaflet-pane {
+  z-index: 10;
+}
+
+.meridian-map .leaflet-top,
+.meridian-map .leaflet-bottom {
+  z-index: 20;
+}
+
+.meridian-map .leaflet-control-attribution {
+  font-size: 9px;
+  background: rgba(255, 255, 255, 0.78) !important;
+  color: #64748b !important;
+}
+
+html.dark .meridian-map .leaflet-control-attribution {
+  background: rgba(15, 23, 42, 0.78) !important;
+  color: #94a3b8 !important;
+}
+
+html.dark .meridian-map .leaflet-control-attribution a {
+  color: #94a3b8 !important;
+}
+
+.meridian-map .leaflet-control-zoom a {
+  background-color: #ffffff;
+  color: #0f172a;
+  border-color: #e2e8f0;
+}
+
+html.dark .meridian-map .leaflet-control-zoom a {
+  background-color: #0f172a;
+  color: #e2e8f0;
+  border-color: #334155;
+}
+
+.meridian-hub-label {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  font-family: 'Inter', system-ui, sans-serif;
+  font-size: 10px;
+  font-weight: 600;
+  color: #334155;
+  text-shadow: 0 1px 2px rgba(255, 255, 255, 0.95), 0 -1px 2px rgba(255, 255, 255, 0.95);
+  padding: 0 !important;
+}
+
+html.dark .meridian-hub-label {
+  color: #e2e8f0;
+  text-shadow: 0 1px 3px rgba(2, 6, 23, 0.95), 0 -1px 3px rgba(2, 6, 23, 0.95);
+}
+
+.meridian-hub-label::before {
+  display: none !important;
+}
