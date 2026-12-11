@@ -1,8 +1,8 @@
 """OSRM public European highway routing service with in-memory corridor caching."""
 
 from typing import Any, Optional
-import httpx
 
+from .http_client import get_http_client
 from .weather_service import HUB_COORDS
 
 OSRM_BASE_URL = "https://router.project-osrm.org/route/v1/driving"
@@ -55,10 +55,10 @@ def get_road_route(origin_id: str, dest_id: str) -> Optional[dict[str, Any]]:
     url = f"{OSRM_BASE_URL}/{lon1},{lat1};{lon2},{lat2}"
 
     try:
-        resp = httpx.get(
+        resp = get_http_client().get(
             url,
             params={"overview": "simplified", "geometries": "geojson"},
-            timeout=6.0,
+            timeout=4.0,
         )
         resp.raise_for_status()
         parsed = parse_osrm_response(origin_id, dest_id, resp.json())

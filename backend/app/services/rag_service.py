@@ -6,6 +6,7 @@ import json
 import re
 import time
 from typing import Any, Optional
+import unicodedata
 import httpx
 from sqlalchemy.orm import Session
 
@@ -18,6 +19,7 @@ from ..models import (
     KnowledgeDocument,
     Shipment,
 )
+from .http_client import get_http_client
 from .nlp_service import parse_search_query
 
 # In-memory Optimization #1 (Query Embedding Cache) & #2 (DB-Versioned Response Cache)
@@ -27,6 +29,26 @@ _DB_VERSION: int = 1
 _MAX_EMBED_CACHE = 128
 _MAX_RESP_CACHE = 64
 _RESP_TTL_SECS = 180.0
+
+# Skip quota-exhausted / unauthorized providers for 10m and cache the fastest working Gemini model
+_PROVIDER_COOLDOWN: dict[str, float] = {}
+_COOLDOWN_SECS = 600.0
+_WORKING_GEMINI_MODEL: Optional[str] = None
+
+
+def _is_in_cooldown(provider: str) -> bool:
+    until = _PROVIDER_COOLDOWN.get(provider)
+    if until is None:
+        return False
+    if time.monotonic() >= until:
+        _PROVIDER_COOLDOWN.pop(provider, None)
+        return False
+    return True
+
+
+def _mark_cooldown_if_quota_or_auth(provider: str, exc: Exception) -> None:
+    if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (401, 402, 403, 429):
+        _PROVIDER_COOLDOWN[provider] = time.monotonic() + _COOLDOWN_SECS
 
 
 def invalidate_rag_cache() -> int:
@@ -90,28 +112,23 @@ def _short_error(exc: Exception) -> str:
 
 def _embed_with_openai(texts: list[str]) -> list[list[float]]:
     api_key = _clean_key(settings.openai_api_key)
-    try:
-        from langchain_openai import OpenAIEmbeddings
-
-        embedder = OpenAIEmbeddings(model="text-embedding-3-small", api_key=api_key)
-        return embedder.embed_documents(texts)
-    except ImportError:
-        resp = httpx.post(
-            "https://api.openai.com/v1/embeddings",
-            headers={"Authorization": f"Bearer {api_key}"},
-            json={"model": "text-embedding-3-small", "input": texts},
-            timeout=30.0,
-        )
-        resp.raise_for_status()
-        data = sorted(resp.json()["data"], key=lambda item: item["index"])
-        return [item["embedding"] for item in data]
+    resp = get_http_client().post(
+        "https://api.openai.com/v1/embeddings",
+        headers={"Authorization": f"Bearer {api_key}"},
+        json={"model": "text-embedding-3-small", "input": texts},
+        timeout=10.0,
+    )
+    resp.raise_for_status()
+    data = sorted(resp.json()["data"], key=lambda item: item["index"])
+    return [item["embedding"] for item in data]
 
 
 def _embed_with_gemini(texts: list[str]) -> list[list[float]]:
     api_key = _clean_key(settings.gemini_api_key)
+    client = get_http_client()
     vectors = []
     for text in texts:
-        resp = httpx.post(
+        resp = client.post(
             "https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:embedContent",
             headers={"x-goog-api-key": api_key},
             json={
@@ -119,7 +136,7 @@ def _embed_with_gemini(texts: list[str]) -> list[list[float]]:
                 "content": {"parts": [{"text": text}]},
                 "outputDimensionality": 1536,
             },
-            timeout=30.0,
+            timeout=10.0,
         )
         resp.raise_for_status()
         vectors.append(resp.json()["embedding"]["values"])
@@ -127,69 +144,69 @@ def _embed_with_gemini(texts: list[str]) -> list[list[float]]:
 
 
 def _embed_texts(texts: list[str]) -> tuple[list[list[float]], str]:
-    """Try OpenAI embeddings first, then Gemini 1536-d embeddings."""
+    """Try OpenAI embeddings first (unless cooled down), then Gemini 1536-d embeddings."""
     providers = _configured_providers()
     errors = []
 
-    if providers["openai"]:
+    if providers["openai"] and not _is_in_cooldown("openai_embed"):
         try:
             return _embed_with_openai(texts), "openai"
         except Exception as exc:
+            _mark_cooldown_if_quota_or_auth("openai_embed", exc)
             msg = _short_error(exc)
             errors.append(f"OpenAI: {msg}")
             print(f"[RAG OpenAI Embed Error] {msg}")
 
-    if providers["gemini"]:
+    if providers["gemini"] and not _is_in_cooldown("gemini_embed"):
         try:
             return _embed_with_gemini(texts), "gemini"
         except Exception as exc:
+            _mark_cooldown_if_quota_or_auth("gemini_embed", exc)
             msg = _short_error(exc)
             errors.append(f"Gemini: {msg}")
             print(f"[RAG Gemini Embed Error] {msg}")
 
-    raise RuntimeError("; ".join(errors) or "No embedding provider configured")
+    raise RuntimeError("; ".join(errors) or "No active embedding provider available")
 
 
 def _chat_openai(system_prompt: str, human_prompt: str) -> str:
     api_key = _clean_key(settings.openai_api_key)
-    try:
-        from langchain_core.messages import HumanMessage, SystemMessage
-        from langchain_openai import ChatOpenAI
-
-        llm = ChatOpenAI(model="gpt-4o-mini", temperature=0.2, api_key=api_key)
-        ai_msg = llm.invoke(
-            [SystemMessage(content=system_prompt), HumanMessage(content=human_prompt)]
-        )
-        return str(ai_msg.content).strip()
-    except ImportError:
-        resp = httpx.post(
-            "https://api.openai.com/v1/chat/completions",
-            headers={"Authorization": f"Bearer {api_key}"},
-            json={
-                "model": "gpt-4o-mini",
-                "temperature": 0.2,
-                "max_tokens": 220,
-                "response_format": {"type": "json_object"},
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": human_prompt},
-                ],
-            },
-            timeout=45.0,
-        )
-        resp.raise_for_status()
-        return resp.json()["choices"][0]["message"]["content"].strip()
+    resp = get_http_client().post(
+        "https://api.openai.com/v1/chat/completions",
+        headers={"Authorization": f"Bearer {api_key}"},
+        json={
+            "model": "gpt-4o-mini",
+            "temperature": 0.2,
+            "max_tokens": 220,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": human_prompt},
+            ],
+        },
+        timeout=18.0,
+    )
+    resp.raise_for_status()
+    return resp.json()["choices"][0]["message"]["content"].strip()
 
 
 def _chat_gemini(system_prompt: str, human_prompt: str) -> str:
+    global _WORKING_GEMINI_MODEL
     api_key = _clean_key(settings.gemini_api_key)
-    last_exc = None
-    for model_name in (
-        "gemini-3.5-flash-lite",
-        "gemini-3.1-flash-lite",
-        "gemini-3-flash-preview",
+    client = get_http_client()
+    candidates_list = [
+        "gemini-2.0-flash",
+        "gemini-2.5-flash",
         "gemini-flash-latest",
-    ):
+        "gemini-3-flash-preview",
+    ]
+    if _WORKING_GEMINI_MODEL:
+        candidates_list = [_WORKING_GEMINI_MODEL] + [
+            m for m in candidates_list if m != _WORKING_GEMINI_MODEL
+        ]
+
+    last_exc = None
+    for model_name in candidates_list:
         for use_thinking_zero in (True, False):
             gen_cfg: dict[str, Any] = {
                 "temperature": 0.2,
@@ -199,7 +216,7 @@ def _chat_gemini(system_prompt: str, human_prompt: str) -> str:
             if use_thinking_zero:
                 gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
             try:
-                resp = httpx.post(
+                resp = client.post(
                     f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent",
                     headers={"x-goog-api-key": api_key},
                     json={
@@ -207,9 +224,10 @@ def _chat_gemini(system_prompt: str, human_prompt: str) -> str:
                         "contents": [{"role": "user", "parts": [{"text": human_prompt}]}],
                         "generationConfig": gen_cfg,
                     },
-                    timeout=45.0,
+                    timeout=httpx.Timeout(30.0, connect=8.0),
                 )
                 resp.raise_for_status()
+                _WORKING_GEMINI_MODEL = model_name
                 candidates = resp.json().get("candidates", [])
                 return candidates[0]["content"]["parts"][0]["text"].strip()
             except httpx.HTTPStatusError as exc:
@@ -224,7 +242,7 @@ def _chat_gemini(system_prompt: str, human_prompt: str) -> str:
 
 def _chat_mistral(system_prompt: str, human_prompt: str) -> str:
     api_key = _clean_key(settings.mistral_api_key)
-    resp = httpx.post(
+    resp = get_http_client().post(
         "https://api.mistral.ai/v1/chat/completions",
         headers={"Authorization": f"Bearer {api_key}"},
         json={
@@ -237,7 +255,7 @@ def _chat_mistral(system_prompt: str, human_prompt: str) -> str:
                 {"role": "user", "content": human_prompt},
             ],
         },
-        timeout=45.0,
+        timeout=18.0,
     )
     resp.raise_for_status()
     return resp.json()["choices"][0]["message"]["content"].strip()
@@ -445,94 +463,23 @@ def _pick_suggested_action(question: str, ops: dict[str, Any]) -> Optional[dict[
     return {"label": "Open Risk Intelligence", "tab": "risk"}
 
 
-def _fallback_answer(
-    question: str,
-    retrieved_docs: list[KnowledgeDocument],
-    ops: dict[str, Any],
+def _unavailable_response(
+    errors: list[str],
     fallback_reason: Optional[str] = None,
 ) -> dict[str, Any]:
-    """Generate a live PostgreSQL-grounded answer when external LLMs are unavailable."""
-    q = question.lower()
-    citations = [d.id for d in retrieved_docs]
-    suggested_action = _pick_suggested_action(question, ops)
-
-    shipments_by_id = {s["id"]: s for s in ops["shipments"]}
-    inv_by_sku = {i["sku"]: i for i in ops["inventory"]}
-    is_broad_plan = any(k in q for k in ("action plan", "3-point", "summary", "brief", "overview"))
-
-    if not is_broad_plan and ("4092" in q or "brenner" in q or "cold" in q or "milan" in q or "vaccine" in q or "snow" in q):
-        shp = shipments_by_id.get("SHP-4092")
-        if shp:
-            status_note = (
-                f"SHP-4092 is already Mitigated (risk {shp['riskScore']}/100, ETA {shp['predictedEta']})."
-                if shp["status"] == "Mitigated"
-                else (
-                    f"SHP-4092 ({shp['cargo']}, {shp['corridor']}) is currently {shp['status']} "
-                    f"with an XGBoost risk score of {shp['riskScore']}/100 (AI ETA: {shp['predictedEta']}). "
-                    f"{shp['summary']}\n\nPer EU-GDP SOP v3.2, divert via Gotthard RoLa rail-piggyback "
-                    f"and notify Milan Cold Hub 4h ahead (Carrier SLA EU §5.3)."
-                )
-            )
-            return {
-                "answer": status_note,
-                "citations": citations,
-                "suggestedAction": suggested_action,
-                "mode": "local-rag-fallback",
-                "fallbackReason": fallback_reason,
-            }
-
-    if not is_broad_plan and ("rotterdam" in q or "hamburg" in q or "4108" in q or "402" in q or "inventory" in q or "stock" in q or "north sea" in q):
-        shp = shipments_by_id.get("SHP-4108")
-        sku = inv_by_sku.get("SKU-402")
-        parts = []
-        if shp:
-            parts.append(
-                f"SHP-4108 ({shp['corridor']}) is {shp['status']} at risk {shp['riskScore']}/100 "
-                f"(AI ETA: {shp['predictedEta']})."
-            )
-        if sku:
-            po_note = "A replenishment PO has already been drafted." if sku["poDrafted"] else f"Recommend drafting a PO for {sku['recommendedReorder']} units with {sku['supplier']}."
-            parts.append(
-                f"At Hamburg Central DC, {sku['sku']} ({sku['name']}) has {sku['currentStock']} units on hand "
-                f"vs {sku['safetyStock']} safety floor ({sku['stockoutInDays']}d cover). {po_note}"
-            )
-        if retrieved_docs:
-            parts.append(f"Grounded in {retrieved_docs[0].id}: {retrieved_docs[0].excerpt}")
-        return {
-            "answer": "\n\n".join(parts),
-            "citations": citations,
-            "suggestedAction": suggested_action,
-            "mode": "local-rag-fallback",
-            "fallbackReason": fallback_reason,
-        }
-
-    risky = [s for s in ops["shipments"] if s["status"] in ("At Risk", "Delayed")]
-    stockouts = [i for i in ops["inventory"] if i["status"] == "Stockout Risk" and not i["poDrafted"]]
-    open_exc = [e for e in ops["exceptions"] if e["status"] == "Open"]
-
-    lines = ["Live European Control Tower status from PostgreSQL:"]
-    if risky:
-        for idx, s in enumerate(risky, start=1):
-            lines.append(
-                f"{idx}. {s['id']} ({s['corridor']}): {s['status']} · risk {s['riskScore']}/100 · AI ETA {s['predictedEta']}."
-            )
-    else:
-        lines.append("1. All active freight corridors are mitigated or operating on schedule.")
-
-    if stockouts:
-        sku_list = ", ".join(f"{i['sku']} ({i['stockoutInDays']}d cover, rec +{i['recommendedReorder']})" for i in stockouts)
-        lines.append(f"• Inventory needing PO approval: {sku_list}.")
-    else:
-        lines.append("• All critical SKUs have purchase orders drafted or healthy stock.")
-
-    lines.append(f"• Open exceptions awaiting resolution: {len(open_exc)}.")
-
+    """Flag clear service unavailability instead of returning generic DB fallback data."""
+    details = errors or ([fallback_reason] if fallback_reason else ["No LLM provider configured."])
+    bullet_lines = "\n".join(f"• {d}" for d in details)
     return {
-        "answer": "\n".join(lines),
-        "citations": citations,
-        "suggestedAction": suggested_action,
-        "mode": "local-rag-fallback",
-        "fallbackReason": fallback_reason,
+        "answer": (
+            "AI Copilot is currently unavailable — no configured LLM provider could respond:\n"
+            f"{bullet_lines}\n"
+            "Check your API quota/network and retry."
+        ),
+        "citations": [],
+        "suggestedAction": None,
+        "mode": "llm-unavailable",
+        "fallbackReason": " · ".join(details),
     }
 
 
@@ -541,37 +488,90 @@ _SMALL_TALK = {
 }
 
 
+def _ascii_fold(text: str) -> str:
+    """Fold accents (e.g. Gdańsk -> gdansk) so search matches regardless of diacritics."""
+    return (
+        unicodedata.normalize("NFKD", text or "")
+        .encode("ascii", "ignore")
+        .decode("ascii")
+        .lower()
+    )
+
+
 def _build_compact_context(
     ops: dict[str, Any],
     question: str,
     context_hint: str = "",
 ) -> dict[str, Any]:
-    """Optimization #3: Strict single-ID filtering or compact query-relevant rows."""
-    q = f"{question} {context_hint}".lower()
-    q_only = question.lower()
-    explicit_shps = set(re.findall(r"\bshp-\d+\b", q))
-    explicit_skus = set(re.findall(r"\bsku-\d+\b", q))
-    explicit_excs = set(re.findall(r"\bexc-\d+\b", q))
+    """Build compact PostgreSQL context without hiding matching or fleet-wide shipments."""
+    q_only = _ascii_fold(question)
+    hint_fold = _ascii_fold(context_hint)
+
+    q_shps = {f"shp-{num}" for num in re.findall(r"\b(?:shp-)?(4\d{3})\b", q_only)}
+    q_skus = set(re.findall(r"\bsku-\d+\b", q_only))
+    q_excs = set(re.findall(r"\bexc-\d+\b", q_only))
+    has_q_id = bool(q_shps or q_skus or q_excs)
+
+    is_broad_fleet = any(
+        w in q_only
+        for w in (
+            "all",
+            "list",
+            "show",
+            "how many",
+            "count",
+            "shipments",
+            "delivered",
+            "in transit",
+            "mitigated",
+            "delayed",
+            "at risk",
+            "summary",
+            "overview",
+            "brief",
+            "status",
+            "which",
+        )
+    )
+
+    # Only carry forward pinned IDs from previous turns for narrow follow-ups ("it", "that")
+    if has_q_id:
+        explicit_shps, explicit_skus, explicit_excs = q_shps, q_skus, q_excs
+    elif not is_broad_fleet and any(p in q_only for p in (" it", "that", "this", "why", "next", "mitigat")):
+        explicit_shps = set(re.findall(r"\bshp-\d+\b", hint_fold))
+        explicit_skus = set(re.findall(r"\bsku-\d+\b", hint_fold))
+        explicit_excs = set(re.findall(r"\bexc-\d+\b", hint_fold))
+    else:
+        explicit_shps, explicit_skus, explicit_excs = set(), set(), set()
+
     has_explicit_id = bool(explicit_shps or explicit_skus or explicit_excs)
+
+    def _compact_shp(s: dict[str, Any], detailed: bool = True) -> dict[str, Any]:
+        entry: dict[str, Any] = {
+            "id": s["id"],
+            "cargo": s["cargo"],
+            "corridor": s["corridor"],
+            "mode": s["mode"],
+            "status": s["status"],
+            "risk": s["riskScore"],
+            "eta": s["predictedEta"],
+        }
+        if detailed:
+            entry["drivers"] = s["drivers"]
+            entry["weather"] = s["weatherSignal"]
+            entry["summary"] = s["summary"]
+        return entry
 
     if has_explicit_id:
         matched_shps = [
-            {
-                "id": s["id"],
-                "corridor": s["corridor"],
-                "status": s["status"],
-                "risk": s["riskScore"],
-                "eta": s["predictedEta"],
-                "drivers": s["drivers"],
-                "weather": s["weatherSignal"],
-                "summary": s["summary"],
-            }
+            _compact_shp(s, detailed=True)
             for s in ops["shipments"]
             if s["id"].lower() in explicit_shps
         ]
         matched_inv = [
             {
                 "sku": i["sku"],
+                "name": i["name"],
                 "dc": i["warehouse"],
                 "status": i["status"],
                 "stock": i["currentStock"],
@@ -583,7 +583,7 @@ def _build_compact_context(
             if i["sku"].lower() in explicit_skus
         ]
         open_excs = [
-            {"id": e["id"], "ref": e["shipmentId"], "title": e["title"], "sev": e["severity"]}
+            {"id": e["id"], "ref": e["shipmentId"], "title": e["title"], "sev": e["severity"], "status": e["status"]}
             for e in ops["exceptions"]
             if e["id"].lower() in explicit_excs
             or e["shipmentId"].lower() in (explicit_shps | explicit_skus)
@@ -591,51 +591,36 @@ def _build_compact_context(
         return {
             "shipments": matched_shps,
             "inventory": matched_inv,
-            "openExceptions": open_excs[:2],
+            "openExceptions": open_excs[:4],
         }
 
-    tokens = {t for t in re.findall(r"[a-z0-9\-]+", q_only) if len(t) >= 3}
+    stop_words = {"the", "and", "for", "are", "all", "what", "which", "show", "list", "from", "with", "that", "this", "have", "shipments", "shipment"}
+    tokens = {t for t in re.findall(r"[a-z0-9\-]+", q_only) if len(t) >= 3 and t not in stop_words}
 
     def matches(text: str) -> bool:
-        low = text.lower()
+        low = _ascii_fold(text)
         return any(tok in low for tok in tokens)
 
     matched_shps = [
-        {
-            "id": s["id"],
-            "corridor": s["corridor"],
-            "status": s["status"],
-            "risk": s["riskScore"],
-            "eta": s["predictedEta"],
-            "drivers": s["drivers"],
-            "weather": s["weatherSignal"],
-            "summary": s["summary"],
-        }
+        _compact_shp(s, detailed=True)
         for s in ops["shipments"]
-        if matches(f"{s['id']} {s['cargo']} {s['corridor']} {s['status']}")
+        if tokens and matches(f"{s['id']} {s['cargo']} {s['corridor']} {s['mode']} {s['status']}")
     ]
-    if not matched_shps:
-        matched_shps = [
-            {
-                "id": s["id"],
-                "corridor": s["corridor"],
-                "status": s["status"],
-                "risk": s["riskScore"],
-                "eta": s["predictedEta"],
-                "drivers": s["drivers"],
-                "weather": s["weatherSignal"],
-            }
-            for s in ops["shipments"]
-            if s["status"] in ("At Risk", "Delayed")
-        ]
+    if not matched_shps or is_broad_fleet:
+        seen_ids = {s["id"] for s in matched_shps}
+        for s in ops["shipments"]:
+            if s["id"] not in seen_ids:
+                # Include compact 1-line records for the remaining fleet so LLM never misses any DB row
+                matched_shps.append(_compact_shp(s, detailed=(s["status"] in ("At Risk", "Delayed"))))
 
-    include_inv = any(
-        w in q for w in ("sku", "stock", "inventory", "reorder", "demand", "forecast", "plan", "summary", "brief", "today", "all")
+    include_inv = is_broad_fleet or any(
+        w in q_only for w in ("sku", "stock", "inventory", "reorder", "demand", "forecast", "plan", "summary", "brief", "today", "all")
     )
     matched_inv = (
         [
             {
                 "sku": i["sku"],
+                "name": i["name"],
                 "dc": i["warehouse"],
                 "status": i["status"],
                 "stock": i["currentStock"],
@@ -644,7 +629,9 @@ def _build_compact_context(
                 "recPo": i["recommendedReorder"],
             }
             for i in ops["inventory"]
-            if matches(f"{i['sku']} {i['name']} {i['warehouse']} {i['status']}")
+            if not tokens
+            or is_broad_fleet
+            or matches(f"{i['sku']} {i['name']} {i['warehouse']} {i['status']}")
             or i["status"] == "Stockout Risk"
         ]
         if include_inv
@@ -652,15 +639,17 @@ def _build_compact_context(
     )
 
     open_excs = [
-        {"id": e["id"], "ref": e["shipmentId"], "title": e["title"], "sev": e["severity"]}
+        {"id": e["id"], "ref": e["shipmentId"], "title": e["title"], "sev": e["severity"], "status": e["status"]}
         for e in ops["exceptions"]
-        if e["status"] == "Open" and (not tokens or matches(f"{e['id']} {e['shipmentId']} {e['title']}") or "exception" in q or "plan" in q)
+        if not tokens
+        or is_broad_fleet
+        or matches(f"{e['id']} {e['shipmentId']} {e['title']} {e['status']}")
     ]
 
     return {
-        "shipments": matched_shps[:4],
-        "inventory": matched_inv[:4],
-        "openExceptions": open_excs[:3],
+        "shipments": matched_shps[:25],
+        "inventory": matched_inv[:8],
+        "openExceptions": open_excs[:8],
     }
 
 
@@ -668,7 +657,7 @@ def _format_pipe_context(compact_ctx: dict[str, Any]) -> str:
     """Optimization #4: Pipe-delimited lines avoid JSON punctuation overhead."""
     lines = []
     for s in compact_ctx.get("shipments", []):
-        row = f"SHP|{s['id']}|{s['corridor']}|{s['status']}|risk:{s['risk']}|ETA:{s['eta']}"
+        row = f"SHP|{s['id']}|{s.get('cargo', '')}|{s['corridor']}|{s.get('mode', '')}|{s['status']}|risk:{s['risk']}|ETA:{s['eta']}"
         if s.get("drivers"):
             row += f"|drivers:{', '.join(s['drivers'])}"
         if s.get("weather"):
@@ -678,10 +667,10 @@ def _format_pipe_context(compact_ctx: dict[str, Any]) -> str:
         lines.append(row)
     for i in compact_ctx.get("inventory", []):
         lines.append(
-            f"INV|{i['sku']}|{i['dc']}|{i['status']}|stock:{i['stock']}/{i['safety']}|DoS:{i['dos']}d|recPO:{i['recPo']}"
+            f"INV|{i['sku']}|{i.get('name', '')}|{i['dc']}|{i['status']}|stock:{i['stock']}/{i['safety']}|DoS:{i['dos']}d|recPO:{i['recPo']}"
         )
     for e in compact_ctx.get("openExceptions", []):
-        lines.append(f"EXC|{e['id']}|{e['ref']}|{e['sev']}|{e['title']}")
+        lines.append(f"EXC|{e['id']}|{e['ref']}|{e['sev']}|{e.get('status', 'Open')}|{e['title']}")
     return "\n".join(lines) or "No matching active alerts."
 
 
@@ -861,13 +850,10 @@ def answer_copilot_query(
     compact_ctx = _build_compact_context(ops_context, question, context_hint=combined_hint)
 
     if not _any_llm_ready():
-        fb = _fallback_answer(
-            question,
-            retrieved_docs,
-            ops_context,
-            fallback_reason="No LLM API keys configured",
-        )
-        return _persist_exchange(db, sess, question, fb)
+        return {
+            **_unavailable_response([], fallback_reason="No LLM API keys configured in backend/.env"),
+            "pinnedFocus": pinned_focus,
+        }
 
     sop_block = "\n".join(f"[{d.id}] {d.excerpt}" for d in retrieved_docs)
     valid_ids = [d.id for d in retrieved_docs]
@@ -902,6 +888,9 @@ def answer_copilot_query(
     for key_name, mode_label, fn in chain:
         if not providers[key_name]:
             continue
+        if _is_in_cooldown(key_name):
+            errors.append(f"{key_name.title()}: Unavailable (quota/plan cooldown)")
+            continue
         try:
             raw = fn(system_prompt, human_prompt)
             raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.DOTALL)
@@ -925,17 +914,15 @@ def answer_copilot_query(
                 _RESPONSE_CACHE.popitem(last=False)
             return _persist_exchange(db, sess, question, result)
         except Exception as exc:
+            _mark_cooldown_if_quota_or_auth(key_name, exc)
             err_msg = _short_error(exc)
             errors.append(f"{key_name.title()}: {err_msg}")
             print(f"[RAG {key_name.title()} Chat Error] {err_msg}")
 
-    fb = _fallback_answer(
-        question,
-        retrieved_docs,
-        ops_context,
-        fallback_reason=" | ".join(errors) if errors else None,
-    )
-    return _persist_exchange(db, sess, question, fb)
+    return {
+        **_unavailable_response(errors),
+        "pinnedFocus": pinned_focus,
+    }
 
 
 def match_playbook_for_incident(db: Session, text: str) -> list[dict[str, Any]]:

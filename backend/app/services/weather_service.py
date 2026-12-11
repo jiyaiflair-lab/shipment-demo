@@ -2,9 +2,9 @@
 
 import time
 from typing import Any, Optional
-import httpx
 
 from ..config import settings
+from .http_client import get_http_client
 
 # Real coordinates for the 8 European hubs + Brenner Pass Alpine corridor
 HUB_COORDS: dict[str, tuple[float, float, str]] = {
@@ -94,10 +94,10 @@ def fetch_hub_weather(hub_id: str) -> Optional[dict[str, Any]]:
         return cached[1]
 
     lat, lon, label = HUB_COORDS[hub_id]
-    resp = httpx.get(
+    resp = get_http_client().get(
         "https://api.openweathermap.org/data/2.5/weather",
         params={"lat": lat, "lon": lon, "appid": _clean_key(), "units": "metric"},
-        timeout=15.0,
+        timeout=6.0,
     )
     resp.raise_for_status()
     data = resp.json()

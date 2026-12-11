@@ -263,6 +263,8 @@ export default function CopilotDrawer({
               className={`max-w-[92%] whitespace-pre-line rounded-xl px-3.5 py-2.5 text-xs leading-relaxed ${
                 m.role === 'user'
                   ? 'bg-slate-900 text-white dark:bg-indigo-600'
+                  : m.mode === 'llm-unavailable'
+                  ? 'border border-rose-200 bg-rose-50/70 text-rose-900 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200'
                   : 'border border-slate-200 bg-slate-50 text-slate-800 dark:border-slate-800 dark:bg-slate-800/70 dark:text-slate-200'
               }`}
             >
@@ -276,7 +278,9 @@ export default function CopilotDrawer({
                   <span
                     title={m.fallbackReason || m.mode}
                     className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-medium ${
-                      m.mode === 'local-rag-fallback' || m.mode === 'offline-preview'
+                      m.mode === 'llm-unavailable'
+                        ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                        : m.mode === 'local-rag-fallback' || m.mode === 'offline-preview'
                         ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
                         : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
                     }`}
@@ -291,6 +295,8 @@ export default function CopilotDrawer({
                       ? 'Instant · 0 Tokens'
                       : m.mode === 'cached-0-tokens'
                       ? 'Cached · 0 Tokens'
+                      : m.mode === 'llm-unavailable'
+                      ? 'AI Unavailable'
                       : 'DB Fallback'}
                   </span>
                 )}

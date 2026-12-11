@@ -1,9 +1,9 @@
 """Live Slack Incoming Webhook (Block Kit) escalation service."""
 
 from typing import Any, Optional
-import httpx
 
 from ..config import settings
+from .http_client import get_http_client
 
 
 def _clean_url(raw: str) -> str:
@@ -104,7 +104,7 @@ def dispatch_escalation_webhook(
 
     payload = _build_slack_payload(exc, message, triggered_by=triggered_by)
     try:
-        resp = httpx.post(url, json=payload, timeout=12.0)
+        resp = get_http_client().post(url, json=payload, timeout=6.0)
         resp.raise_for_status()
         return {
             "deliveryMode": "slack",

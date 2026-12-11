@@ -1,10 +1,10 @@
 """Purchase Order lifecycle serialization and live Slack Block Kit PO notifications."""
 
 from typing import Any, Optional
-import httpx
 
 from ..config import settings
 from ..models import InventoryItem, PurchaseOrder
+from .http_client import get_http_client
 
 
 def _clean(raw: str) -> str:
@@ -89,13 +89,13 @@ def send_po_slack_notification(
     ]
 
     try:
-        resp = httpx.post(
+        resp = get_http_client().post(
             url,
             json={
                 "text": f"{heading} — {po.quantity}x {po.sku} (€{po.total_eur:,}) · {po.supplier}",
                 "blocks": blocks,
             },
-            timeout=12.0,
+            timeout=6.0,
         )
         resp.raise_for_status()
         return {"sent": True, "detail": f"Slack PO notice delivered ({po_num})"}
