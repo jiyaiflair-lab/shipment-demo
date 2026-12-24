@@ -29,7 +29,7 @@ DATABASE_URL=postgresql+psycopg2://meridian:meridian_dev@localhost:5432/meridian
 ## 3. Run FastAPI Server
 
 ```bash
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+uvicorn app.main:app --reload --host 0.0.0.0 --port 8001
 ```
 
-Interactive API docs will be available at `http://localhost:8000/docs`.
+Interactive API docs will be available at `http://localhost:8001/docs`.

@@ -1,6 +1,6 @@
 const API_BASE =
   import.meta.env.VITE_API_URL ||
-  `http://${window.location.hostname || 'localhost'}:8000`;
+  `http://${window.location.hostname || 'localhost'}:8001`;
 
 const TOKEN_KEY = 'meridian_token';
 let onUnauthorizedCallback = null;

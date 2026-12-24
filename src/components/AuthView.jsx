@@ -184,7 +184,7 @@ export default function AuthView({
 
     if (!backendOnline) {
       setFormError(
-        'FastAPI backend is not reachable on port 8000. Start uvicorn or use Offline Demo Mode below.'
+        'FastAPI backend is not reachable on port 8001. Start uvicorn or use Offline Demo Mode below.'
       );
       return;
     }
