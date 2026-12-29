@@ -3,9 +3,9 @@ import { Search, Sparkles, X, SlidersHorizontal, Sun, Moon } from 'lucide-react'
 import { api } from '../api/client';
 
 const SAMPLE_NL_QUERIES = [
-  'delayed cold-chain',
-  'Rotterdam port risk',
-  'stockout Hamburg',
+  'delayed jackets',
+  'Los Angeles port risk',
+  'low stock Chicago',
 ];
 
 function parseNaturalLanguageFallback(query) {
@@ -15,32 +15,24 @@ function parseNaturalLanguageFallback(query) {
   if (q.includes('delay') || q.includes('late') || q.includes('risk')) {
     tags.push('Intent: Delay / Risk');
   }
-  if (q.includes('cold') || q.includes('biologic') || q.includes('pharma')) {
-    tags.push('Cargo: Cold-Chain');
+  if (q.includes('jacket') || q.includes('shoe') || q.includes('headphone') || q.includes('laptop') || q.includes('skincare') || q.includes('cold')) {
+    tags.push('Cargo: Retail');
   }
-  if (
-    q.includes('rotterdam') ||
-    q.includes('hamburg') ||
-    q.includes('milan') ||
-    q.includes('frankfurt') ||
-    q.includes('antwerp') ||
-    q.includes('lyon') ||
-    q.includes('madrid') ||
-    q.includes('gdansk')
-  ) {
-    const city = [
-      'rotterdam',
-      'hamburg',
-      'milan',
-      'frankfurt',
-      'antwerp',
-      'lyon',
-      'madrid',
-      'gdansk',
-    ].find((c) => q.includes(c));
-    tags.push(`Hub: ${city.charAt(0).toUpperCase() + city.slice(1)}`);
+  const cities = [
+    ['los angeles', 'Los Angeles'],
+    ['seattle', 'Seattle'],
+    ['denver', 'Denver'],
+    ['dallas', 'Dallas'],
+    ['chicago', 'Chicago'],
+    ['atlanta', 'Atlanta'],
+    ['new york', 'New York'],
+    ['miami', 'Miami'],
+  ];
+  const matched = cities.find(([key]) => q.includes(key));
+  if (matched) {
+    tags.push(`Hub: ${matched[1]}`);
   }
-  if (q.includes('stockout') || q.includes('sku') || q.includes('inventory')) {
+  if (q.includes('stockout') || q.includes('low stock') || q.includes('sku') || q.includes('inventory')) {
     tags.push('Entity: Inventory');
   }
   if (q.includes('shp-') || q.includes('sku-') || q.includes('exc-')) {

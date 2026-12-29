@@ -27,6 +27,9 @@ class ShipmentOut(BaseModel):
     riskScore: int
     confidence: int
     valueEur: int
+    sku: Optional[str] = None
+    quantity: Optional[int] = None
+    inventoryApplied: bool = False
     plannedEta: str
     predictedEta: str
     delayHours: float
@@ -45,14 +48,16 @@ class MitigateRequest(BaseModel):
 
 class ShipmentCreateRequest(BaseModel):
     cargo: str = Field(..., min_length=2, max_length=120)
-    category: str = Field("Industrial", min_length=2, max_length=60)
+    category: str = Field("Electronics", min_length=2, max_length=60)
     mode: str = Field("Road", pattern="^(Road|Ocean|Air)$")
     carrier: str = Field(..., min_length=2, max_length=80)
     originId: str = Field(..., min_length=3, max_length=20)
     destId: str = Field(..., min_length=3, max_length=20)
     plannedEta: str = Field(..., min_length=3, max_length=40)
     valueEur: int = Field(50000, ge=100)
-    temperature: str = Field("Ambient (15–25°C)", min_length=2, max_length=60)
+    sku: Optional[str] = None
+    quantity: Optional[int] = Field(None, ge=1, le=100000)
+    temperature: str = Field("Room Temp (18°C)", min_length=2, max_length=60)
     slaRemainingHrs: int = Field(36, ge=1, le=720)
     orderRef: Optional[str] = None
 
@@ -85,6 +90,8 @@ class InventoryOut(BaseModel):
     stockoutInDays: float
     aiConfidence: int
     poDrafted: bool
+    inboundQty: int = 0
+    inboundDelayedQty: int = 0
     forecastNote: str
     series: list[dict[str, Any]]
 
@@ -198,7 +205,7 @@ class ExceptionCreateRequest(BaseModel):
     shipmentId: str = Field(..., min_length=1)
     title: str = Field(..., min_length=3)
     description: str = Field(..., min_length=5)
-    chatChannel: str = "#ops-eu-escalations"
+    chatChannel: str = "#ops-us-alerts"
 
 
 class CopilotStatusOut(BaseModel):
@@ -221,7 +228,7 @@ class CopilotIngestOut(BaseModel):
 class CopilotChatRequest(BaseModel):
     question: str = Field(..., min_length=1)
     history: list[dict[str, str]] = []
-    sessionId: str = "default-eu-ops"
+    sessionId: str = "default-us-ops"
 
 
 class CopilotChatOut(BaseModel):
@@ -286,6 +293,7 @@ class PoNotificationStatusOut(BaseModel):
 class PoActionOut(BaseModel):
     po: PurchaseOrderOut
     inventoryItem: Optional[InventoryOut] = None
+    shipment: Optional[ShipmentOut] = None
     slackSent: bool = False
     detail: str
 
@@ -303,6 +311,8 @@ class RoadCorridorOut(BaseModel):
 class TelemetryTickOut(BaseModel):
     hubs: list[HubOut]
     shipments: list[ShipmentOut]
+    inventory: list[InventoryOut] = []
+    purchaseOrders: list[PurchaseOrderOut] = []
     advancedIds: list[str]
     deliveredIds: list[str]
 

@@ -1,4 +1,4 @@
-"""OpenWeatherMap live European corridor weather service with 15-minute cache."""
+"""OpenWeatherMap live US hub & corridor weather service with 15-minute cache."""
 
 import time
 from typing import Any, Optional
@@ -6,17 +6,17 @@ from typing import Any, Optional
 from ..config import settings
 from .http_client import get_http_client
 
-# Real coordinates for the 8 European hubs + Brenner Pass Alpine corridor
+# Real coordinates for the 8 US fulfillment hubs + I-80 Nebraska storm corridor
 HUB_COORDS: dict[str, tuple[float, float, str]] = {
-    "NL-RTM": (51.9244, 4.4777, "Rotterdam"),
-    "BE-ANR": (51.2194, 4.4025, "Antwerp"),
-    "DE-HAM": (53.5511, 9.9937, "Hamburg"),
-    "DE-FRA": (50.1109, 8.6821, "Frankfurt"),
-    "FR-LYS": (45.7640, 4.8357, "Lyon"),
-    "IT-MIL": (45.4642, 9.1900, "Milan"),
-    "ES-MAD": (40.4168, -3.7038, "Madrid"),
-    "PL-GDN": (54.3520, 18.6466, "Gdańsk"),
-    "BRENNER": (47.0036, 11.5089, "Brenner Pass"),
+    "US-LAX": (34.0522, -118.2437, "Los Angeles"),
+    "US-SEA": (47.6062, -122.3321, "Seattle"),
+    "US-DEN": (39.7392, -104.9903, "Denver"),
+    "US-DAL": (32.7767, -96.7970, "Dallas"),
+    "US-CHI": (41.8781, -87.6298, "Chicago"),
+    "US-ATL": (33.7490, -84.3880, "Atlanta"),
+    "US-NYC": (40.7128, -74.0060, "New York"),
+    "US-MIA": (25.7617, -80.1918, "Miami"),
+    "I80-OMA": (41.2565, -95.9345, "I-80 Omaha"),
 }
 
 # 15-minute in-memory cache per hub_id
@@ -43,23 +43,21 @@ def compute_weather_severity(payload: dict[str, Any]) -> float:
     snow_1h = float((payload.get("snow") or {}).get("1h", 0.0))
     temp_c = float((payload.get("main") or {}).get("temp", 12.0))
 
-    score = 0.8  # clear baseline
+    score = 0.8
 
-    # Weather condition group weights
-    if 200 <= wid < 300:       # Thunderstorm
+    if 200 <= wid < 300:
         score += 4.2
-    elif 600 <= wid < 700:     # Snow
+    elif 600 <= wid < 700:
         score += 4.6
-    elif 500 <= wid < 600:     # Rain
+    elif 500 <= wid < 600:
         score += 2.2 if wid < 502 else 3.6
-    elif 300 <= wid < 400:     # Drizzle
+    elif 300 <= wid < 400:
         score += 1.4
-    elif 700 <= wid < 800:     # Fog / Mist / Haze
+    elif 700 <= wid < 800:
         score += 2.6 if wid in (741, 701) else 1.8
-    elif wid >= 803:           # Overcast clouds
+    elif wid >= 803:
         score += 0.5
 
-    # Wind impact
     if wind_ms >= 14.0:
         score += 2.5
     elif wind_ms >= 9.0:
@@ -67,7 +65,6 @@ def compute_weather_severity(payload: dict[str, Any]) -> float:
     elif wind_ms >= 6.0:
         score += 0.6
 
-    # Visibility impact (fog / blizzard)
     if vis_m <= 1000:
         score += 2.4
     elif vis_m <= 3000:
@@ -75,7 +72,6 @@ def compute_weather_severity(payload: dict[str, Any]) -> float:
     elif vis_m <= 6000:
         score += 0.5
 
-    # Precipitation volume & freezing risk
     score += min(1.8, rain_1h * 0.4 + snow_1h * 0.8)
     if temp_c <= 0.0 and (rain_1h > 0 or snow_1h > 0 or 500 <= wid < 700):
         score += 0.8
@@ -84,7 +80,7 @@ def compute_weather_severity(payload: dict[str, Any]) -> float:
 
 
 def fetch_hub_weather(hub_id: str) -> Optional[dict[str, Any]]:
-    """Fetch current weather for a European hub (cached for 15 minutes)."""
+    """Fetch current weather for a US hub (cached for 15 minutes)."""
     if not openweather_configured() or hub_id not in HUB_COORDS:
         return None
 
@@ -117,25 +113,25 @@ def fetch_hub_weather(hub_id: str) -> Optional[dict[str, Any]]:
         "windMs": wind_ms,
         "visibilityKm": vis_km,
         "severity": severity,
-        "signalText": f"Live OpenWeather ({label}): {condition}, {temp_c}°C, Wind {wind_ms} m/s, Vis {vis_km} km",
+        "signalText": f"Live Weather ({label}): {condition}, {temp_c}°C, Wind {wind_ms} m/s, Vis {vis_km} km",
     }
     _WEATHER_CACHE[hub_id] = (now, parsed)
     return parsed
 
 
 def get_shipment_live_weather(shipment) -> Optional[dict[str, Any]]:
-    """Select the primary weather checkpoint for a European shipment."""
+    """Select the primary weather checkpoint for a US shipment."""
     if not openweather_configured():
         return None
     if shipment.id == "SHP-4092":
-        return fetch_hub_weather("BRENNER")
+        return fetch_hub_weather("I80-OMA")
     if shipment.id == "SHP-4108":
-        return fetch_hub_weather("NL-RTM")
+        return fetch_hub_weather("US-LAX")
     return fetch_hub_weather(shipment.dest_id) or fetch_hub_weather(shipment.origin_id)
 
 
-def list_europe_hub_weather() -> dict[str, Any]:
-    """Return live weather snapshot across European hubs if key is configured."""
+def list_us_hub_weather() -> dict[str, Any]:
+    """Return live weather snapshot across US hubs if key is configured."""
     if not openweather_configured():
         return {"configured": False, "hubs": [], "error": "OPENWEATHER_API_KEY not set"}
 
@@ -153,3 +149,7 @@ def list_europe_hub_weather() -> dict[str, Any]:
         "hubs": results,
         "error": "; ".join(errors) if errors else None,
     }
+
+
+# Backwards-compatible alias for existing endpoint imports
+list_europe_hub_weather = list_us_hub_weather

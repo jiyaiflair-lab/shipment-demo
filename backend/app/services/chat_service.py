@@ -28,7 +28,7 @@ def get_escalation_status() -> dict[str, Any]:
 def _build_slack_payload(exc, message: str, triggered_by: Optional[str] = None) -> dict[str, Any]:
     icon = "🚨" if exc.severity == "Critical" else "⚠️"
     top_action = (exc.rag_actions or [None])[0]
-    tags = ", ".join(exc.nlp_entities or []) or "EU Logistics"
+    tags = ", ".join(exc.nlp_entities or []) or "US Retail Ops"
     actor_note = f" · Escalated by {triggered_by}" if triggered_by else ""
 
     blocks: list[dict[str, Any]] = [
@@ -65,7 +65,7 @@ def _build_slack_payload(exc, message: str, triggered_by: Optional[str] = None) 
                 "text": {
                     "type": "mrkdwn",
                     "text": (
-                        f"*Recommended SOP (`{top_action.get('citation', 'EU SOP')}`):*\n"
+                        f"*Recommended Guide (`{top_action.get('citation', 'Ops Guide')}`):*\n"
                         f"{top_action.get('action', '')}"
                     ),
                 },

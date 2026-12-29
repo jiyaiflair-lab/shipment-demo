@@ -116,6 +116,28 @@ export default function ShipmentDrawer({
                 {formatCurrency(shipment.valueEur)}
               </p>
             </div>
+            {shipment.sku && (
+              <div className="col-span-2 flex items-center justify-between rounded-lg border border-indigo-200/80 bg-indigo-50/40 px-3 py-2.5 dark:border-indigo-900/60 dark:bg-indigo-950/25">
+                <div>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Linked Inventory
+                  </span>
+                  <p className="mt-0.5 font-mono text-xs font-semibold text-slate-900 dark:text-slate-100">
+                    {shipment.sku}
+                    {shipment.quantity ? ` · ${shipment.quantity.toLocaleString()} units` : ''}
+                  </p>
+                </div>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                    shipment.inventoryApplied
+                      ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                      : 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/60 dark:text-indigo-300'
+                  }`}
+                >
+                  {shipment.inventoryApplied ? 'Stock Updated ✓' : 'Inbound Pending'}
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Milestone Stepper */}

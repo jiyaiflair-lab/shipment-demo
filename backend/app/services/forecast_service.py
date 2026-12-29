@@ -11,7 +11,7 @@ from ml.train_forecast_model import (
     train_and_save_forecast,
 )
 
-# Subtle European Q4 seasonality profile for W+1..W+4
+# Subtle US Q4 retail seasonality profile for W+1..W+4
 HORIZON_SEASONALITY = {1: 1.06, 2: 1.11, 3: 1.07, 4: 1.02}
 
 
@@ -31,17 +31,46 @@ def get_forecast_model_metadata() -> dict[str, Any]:
     }
 
 
-def _find_inbound_risk_note(item, shipments) -> str | None:
-    """Detect if any delayed/at-risk European shipment affects this warehouse/category."""
+def _compute_inbound_effect(item, shipments) -> dict[str, Any]:
+    """Calculate exact on-time vs delayed inbound quantities linked to this SKU."""
+    on_time_qty = 0
+    delayed_qty = 0
+    sku_delayed_note = None
+    fallback_delayed_note = None
+    on_time_note = None
     wh_lower = item.warehouse.lower()
+
     for shp in shipments or []:
-        if shp.status in ("At Risk", "Delayed"):
+        if shp.status == "Delivered":
+            continue
+        shp_sku = (getattr(shp, "sku", None) or "").strip()
+        qty = int(getattr(shp, "quantity", None) or 0)
+        is_sku_match = bool(shp_sku) and shp_sku == item.sku
+        is_delayed = shp.status in ("At Risk", "Delayed")
+
+        if is_sku_match and qty > 0:
+            if is_delayed:
+                delayed_qty += qty
+                if not sku_delayed_note:
+                    sku_delayed_note = f"{shp.id} (+{qty} units, +{shp.delay_hours:.0f}h risk)"
+            else:
+                on_time_qty += qty
+                if not on_time_note:
+                    on_time_note = f"{shp.id} (+{qty} units on time)"
+        elif not fallback_delayed_note and is_delayed:
             dest_city = shp.destination.lower().split()[0]
             if dest_city in wh_lower or (
                 shp.category == item.category and shp.delay_hours >= 12
             ):
-                return f"{shp.id} ({shp.origin} → {shp.destination}, +{shp.delay_hours:.0f}h risk)"
-    return None
+                fallback_delayed_note = f"{shp.id} ({shp.origin} → {shp.destination}, +{shp.delay_hours:.0f}h risk)"
+
+    return {
+        "inboundQty": on_time_qty + delayed_qty,
+        "onTimeQty": on_time_qty,
+        "delayedQty": delayed_qty,
+        "delayedNote": sku_delayed_note or fallback_delayed_note,
+        "onTimeNote": on_time_note,
+    }
 
 
 def compute_sku_forecast(
@@ -108,44 +137,73 @@ def compute_sku_forecast(
             }
         )
 
+    inbound = _compute_inbound_effect(item, shipments)
     avg_weekly_forecast = float(np.mean(forecast_means))
     daily_burn = max(1.0, avg_weekly_forecast / 7.0)
     stockout_in_days = round(item.current_stock / daily_burn, 1)
 
-    if item.current_stock < item.safety_stock or stockout_in_days <= item.lead_time_days + 1:
+    # Effective stock counts on-time linked shipments, NOT delayed ones that may miss the window
+    effective_stock = item.current_stock + inbound["onTimeQty"]
+    effective_days = round(effective_stock / daily_burn, 1)
+
+    if (
+        item.current_stock < item.safety_stock
+        or stockout_in_days <= item.lead_time_days + 1
+        or (inbound["delayedQty"] > 0 and effective_days <= item.lead_time_days + 2)
+    ):
         status = "Stockout Risk"
-    elif item.current_stock <= item.reorder_point or stockout_in_days <= item.lead_time_days * 2.2:
+    elif (
+        effective_stock <= item.reorder_point
+        or effective_days <= item.lead_time_days * 2.2
+    ):
         status = "Watch"
     else:
         status = "Healthy"
 
-    # Target 14 days of forecasted burn + safety stock buffer
+    # Target 14 days of forecasted burn + safety stock buffer, accounting for on-time arrivals
     target_stock = item.safety_stock + int(round(daily_burn * (item.lead_time_days + 7)))
-    raw_reorder = max(0, target_stock - item.current_stock)
+    raw_reorder = max(0, target_stock - effective_stock)
     recommended_reorder = (
         int(round(raw_reorder / 50.0) * 50)
         if status in ("Stockout Risk", "Watch") and raw_reorder > 0
         else 0
     )
 
-    inbound_note = _find_inbound_risk_note(item, shipments)
     if status == "Stockout Risk":
-        delay_clause = f" Inbound exposure from {inbound_note} tightens buffer;" if inbound_note else ""
+        delay_clause = (
+            f" Delayed inbound {inbound['delayedNote']} cannot be relied upon;"
+            if inbound["delayedNote"]
+            else ""
+        )
+        on_time_clause = (
+            f" On-time {inbound['onTimeNote']} partially offsets gap."
+            if inbound["onTimeNote"]
+            else ""
+        )
         forecast_note = (
-            f"GBR quantile forecast projects {int(round(avg_weekly_forecast))} units/wk "
-            f"({stockout_in_days}d cover vs {item.lead_time_days}d lead time).{delay_clause} "
+            f"Forecast projects {int(round(avg_weekly_forecast))} units/wk "
+            f"({stockout_in_days}d on-hand cover vs {item.lead_time_days}d lead time).{delay_clause}{on_time_clause} "
             f"Recommend ordering {recommended_reorder} units immediately."
         )
     elif status == "Watch":
+        on_time_clause = (
+            f" Includes +{inbound['onTimeQty']} on-time inbound units."
+            if inbound["onTimeQty"] > 0
+            else ""
+        )
         forecast_note = (
             f"Demand rising to ~{int(round(avg_weekly_forecast))} units/wk "
-            f"({stockout_in_days}d cover). Plan replenishment of {recommended_reorder} units "
-            f"within 48h to stay above safety floor."
+            f"({stockout_in_days}d on-hand cover).{on_time_clause} Plan replenishment of {recommended_reorder} units within 48h."
         )
     else:
+        on_time_clause = (
+            f" Plus +{inbound['onTimeQty']} units arriving on time."
+            if inbound["onTimeQty"] > 0
+            else ""
+        )
         forecast_note = (
             f"Stock healthy at {stockout_in_days}d cover against "
-            f"~{int(round(avg_weekly_forecast))} units/wk forecasted demand."
+            f"~{int(round(avg_weekly_forecast))} units/wk forecasted demand.{on_time_clause}"
         )
 
     # Confidence slightly higher when relative 95% interval is tighter

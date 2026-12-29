@@ -150,13 +150,13 @@ export default function OverviewView({
                 <AiBadge label="RAG + ML Summary" subtle />
               </div>
               <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                TEN-T road corridors across Central Europe are steady, with{' '}
+                US highway &amp; air routes are mostly on time, with{' '}
                 <strong className="font-medium text-slate-900 dark:text-slate-100">
-                  {atRiskShipments.length} high-priority transit risks
+                  {atRiskShipments.length} delayed or at-risk shipments
                 </strong>{' '}
-                needing review (<span className="font-mono">SHP-4108</span> Rotterdam
-                Maasvlakte backlog and <span className="font-mono">SHP-4092</span> Brenner
-                Pass cold-chain hold) and{' '}
+                needing review (<span className="font-mono">SHP-4108</span> Los Angeles
+                port backlog and <span className="font-mono">SHP-4092</span> I-80
+                winter jacket storm delay) and{' '}
                 <strong className="font-medium text-slate-900 dark:text-slate-100">
                   {stockoutSkus.length} SKUs below safety stock
                 </strong>

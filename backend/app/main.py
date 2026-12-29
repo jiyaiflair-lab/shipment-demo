@@ -5,7 +5,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
 
 from .config import settings
-from .database import Base, SessionLocal, engine, ensure_pgvector_extension, get_db
+from .database import (
+    Base,
+    SessionLocal,
+    engine,
+    ensure_pgvector_extension,
+    ensure_shipment_inventory_columns,
+    get_db,
+)
 from .models import (
     EscalationLog,
     ExceptionRecord,
@@ -75,7 +82,16 @@ from .services.nlp_service import (
     get_nlp_metadata,
     parse_search_query,
 )
+from .services.inventory_service import (
+    compute_inbound_summary,
+    find_hub_for_warehouse,
+    receive_stock,
+    recalculate_sku,
+    transfer_stock,
+)
+from .services.mitigation_service import generate_mitigations
 from .services.po_service import (
+    format_po_number,
     get_po_notification_status,
     send_po_slack_notification,
     serialize_po,
@@ -115,6 +131,7 @@ from .services.weather_service import (
 async def lifespan(app: FastAPI):
     ensure_pgvector_extension()
     Base.metadata.create_all(bind=engine)
+    ensure_shipment_inventory_columns()
     db = SessionLocal()
     try:
         seed_database(db)
@@ -127,7 +144,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="Meridian Tower Control API",
     version="0.1.0",
-    description="European Supply Chain Control Tower backend (FastAPI + PostgreSQL/pgvector).",
+    description="US Retail & E-Commerce Supply Chain Control Tower backend (FastAPI + PostgreSQL/pgvector).",
     lifespan=lifespan,
 )
 
@@ -169,6 +186,9 @@ def _serialize_shipment(s: Shipment) -> ShipmentOut:
         riskScore=s.risk_score,
         confidence=s.confidence,
         valueEur=s.value_eur,
+        sku=s.sku,
+        quantity=s.quantity,
+        inventoryApplied=bool(s.inventory_applied),
         plannedEta=s.planned_eta,
         predictedEta=s.predicted_eta,
         delayHours=s.delay_hours,
@@ -182,7 +202,11 @@ def _serialize_shipment(s: Shipment) -> ShipmentOut:
     )
 
 
-def _serialize_inventory(i: InventoryItem) -> InventoryOut:
+def _serialize_inventory(
+    i: InventoryItem,
+    shipments: list[Shipment] | None = None,
+) -> InventoryOut:
+    inbound = compute_inbound_summary(i.sku, shipments) if shipments is not None else {"inboundQty": 0, "inboundDelayedQty": 0}
     return InventoryOut(
         sku=i.sku,
         name=i.name,
@@ -200,6 +224,8 @@ def _serialize_inventory(i: InventoryItem) -> InventoryOut:
         stockoutInDays=i.stockout_in_days,
         aiConfidence=i.ai_confidence,
         poDrafted=i.po_drafted,
+        inboundQty=inbound["inboundQty"],
+        inboundDelayedQty=inbound["inboundDelayedQty"],
         forecastNote=i.forecast_note,
         series=i.series or [],
     )
@@ -244,7 +270,7 @@ def root():
 def health_check():
     return {
         "status": "ok",
-        "region": "EU",
+        "region": "US",
         "database": "sqlite" if settings.database_url.startswith("sqlite") else "postgresql",
     }
 
@@ -355,6 +381,31 @@ def approve_mitigation(
     sim_feats = apply_mitigation_to_features(base_feats, chosen)
     sim_score = score_features(sim_feats)
 
+    transfer_note = ""
+    tmeta = chosen.get("transferMeta")
+    if isinstance(tmeta, dict) and tmeta.get("fromSku") and int(tmeta.get("quantity") or 0) > 0:
+        from_item = db.query(InventoryItem).filter(InventoryItem.sku == tmeta["fromSku"]).first()
+        to_sku = tmeta.get("toSku") or shipment.sku
+        to_item = (
+            db.query(InventoryItem).filter(InventoryItem.sku == to_sku).first()
+            if to_sku
+            else None
+        )
+        if not from_item:
+            raise HTTPException(status_code=400, detail=f"Source SKU '{tmeta['fromSku']}' not found")
+        try:
+            transfer_stock(
+                db,
+                from_item=from_item,
+                to_item=to_item,
+                qty=int(tmeta["quantity"]),
+                shipments=db.query(Shipment).all(),
+            )
+            dest_note = f" → {to_item.sku} ({to_item.warehouse})" if to_item and to_item.sku != from_item.sku else ""
+            transfer_note = f" Moved {tmeta['quantity']} units from {from_item.sku}{dest_note}."
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
     shipment.status = "Mitigated"
     shipment.risk_score = sim_score["riskScore"]
     shipment.confidence = sim_score["confidence"]
@@ -363,7 +414,7 @@ def approve_mitigation(
     shipment.delay_hours = 0.0
     shipment.ai_summary = (
         f"Mitigation approved: {chosen['label']}. "
-        f"Predicted ETA updated to {chosen['newPredictedEta']}."
+        f"Predicted ETA updated to {chosen['newPredictedEta']}.{transfer_note}"
     )
     shipment.mitigations = []
     db.commit()
@@ -416,9 +467,14 @@ def telemetry_tick(
 ):
     res = tick_fleet_telemetry(db)
     invalidate_rag_cache()
+    all_shipments = db.query(Shipment).all()
+    items_by_sku = {i.sku: i for i in db.query(InventoryItem).all()}
+    orders = db.query(PurchaseOrder).order_by(PurchaseOrder.id.desc()).all()
     return TelemetryTickOut(
         hubs=[_serialize_hub(h) for h in db.query(Hub).all()],
-        shipments=[_serialize_shipment(s) for s in db.query(Shipment).all()],
+        shipments=[_serialize_shipment(s) for s in all_shipments],
+        inventory=[_serialize_inventory(i, shipments=all_shipments) for i in items_by_sku.values()],
+        purchaseOrders=[PurchaseOrderOut(**serialize_po(po, items_by_sku.get(po.sku))) for po in orders],
         advancedIds=res["advancedIds"],
         deliveredIds=res["deliveredIds"],
     )
@@ -447,7 +503,8 @@ def list_inventory(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    return [_serialize_inventory(i) for i in db.query(InventoryItem).all()]
+    shipments = db.query(Shipment).all()
+    return [_serialize_inventory(i, shipments=shipments) for i in db.query(InventoryItem).all()]
 
 
 @app.get("/api/inventory/model-info", response_model=RiskModelInfoOut)
@@ -463,17 +520,10 @@ def forecast_all_inventory(
     shipments = db.query(Shipment).all()
     items = db.query(InventoryItem).all()
     for item in items:
-        fc = compute_sku_forecast(item, shipments=shipments, demand_multiplier=1.0)
-        item.daily_burn = fc["dailyBurn"]
-        item.stockout_in_days = fc["stockoutInDays"]
-        item.status = fc["status"]
-        item.recommended_reorder = fc["recommendedReorder"]
-        item.ai_confidence = fc["aiConfidence"]
-        item.forecast_note = fc["forecastNote"]
-        item.series = fc["series"]
+        recalculate_sku(db, item, shipments=shipments, demand_multiplier=1.0)
     db.commit()
     invalidate_rag_cache()
-    return [_serialize_inventory(i) for i in db.query(InventoryItem).all()]
+    return [_serialize_inventory(i, shipments=shipments) for i in db.query(InventoryItem).all()]
 
 
 @app.post("/api/inventory/{sku}/simulate", response_model=ForecastSimulateOut)
@@ -519,7 +569,7 @@ def draft_purchase_order(
         db.commit()
         invalidate_rag_cache()
         db.refresh(item)
-    return _serialize_inventory(item)
+    return _serialize_inventory(item, shipments=db.query(Shipment).all())
 
 
 @app.get("/api/purchase-orders", response_model=list[PurchaseOrderOut])
@@ -554,20 +604,64 @@ def send_purchase_order(
     db.commit()
     db.refresh(po)
 
+    # Auto-create a linked inbound shipment when sending PO to supplier
+    spawned_shipment = None
+    po_num = format_po_number(po.id)
+    existing_shp = (
+        db.query(Shipment)
+        .filter(Shipment.order_ref == po_num, Shipment.sku == po.sku)
+        .first()
+    )
+    if existing_shp is None and item is not None:
+        hubs = db.query(Hub).all()
+        dest_hub = find_hub_for_warehouse(item.warehouse, hubs)
+        if dest_hub:
+            # Pick a distinct supplier origin hub (lowest-dwell non-dest hub)
+            origin_hub = min(
+                [h for h in hubs if h.id != dest_hub.id],
+                key=lambda h: float(h.dwell_hrs or 0.0),
+                default=dest_hub,
+            )
+            if origin_hub.id != dest_hub.id:
+                try:
+                    eta_str = (datetime.now() + __import__("datetime").timedelta(days=max(2, item.lead_time_days))).strftime("%Y-%m-%d %H:%M")
+                    spawned_shipment = create_scored_shipment(
+                        db,
+                        {
+                            "cargo": f"{item.name} (PO Replenishment)",
+                            "category": item.category,
+                            "mode": "Road",
+                            "carrier": "UPS Freight",
+                            "originId": origin_hub.id,
+                            "destId": dest_hub.id,
+                            "plannedEta": eta_str,
+                            "valueEur": max(100, int(po.total_eur)),
+                            "sku": item.sku,
+                            "quantity": int(po.quantity),
+                            "temperature": "Room Temp (18°C)",
+                            "slaRemainingHrs": max(24, int(item.lead_time_days) * 24),
+                            "orderRef": po_num,
+                        },
+                    )
+                except Exception as exc:
+                    print(f"[PO Shipment Spawn Warning] {po_num}: {exc}")
+
     slack_res = send_po_slack_notification(
         po, item, triggered_by=current_user.full_name, event_type="ordered"
     )
     invalidate_rag_cache()
 
     detail = (
-        f"{po.sku} order dispatched live to Slack ({slack_res['detail']})"
-        if slack_res["sent"]
-        else "Marked Ordered in PostgreSQL"
+        f"{po_num} ordered"
+        + (f" · created inbound {spawned_shipment.id} (+{po.quantity} {po.sku})" if spawned_shipment else "")
+        + (f" · Slack sent" if slack_res["sent"] else "")
     )
 
+    all_shipments = db.query(Shipment).all()
     return PoActionOut(
         po=PurchaseOrderOut(**serialize_po(po, item)),
-        inventoryItem=_serialize_inventory(item) if item else None,
+        inventoryItem=_serialize_inventory(item, shipments=all_shipments) if item else None,
+        shipment=_serialize_shipment(spawned_shipment) if spawned_shipment else None,
         slackSent=slack_res["sent"],
         detail=detail,
     )
@@ -586,24 +680,32 @@ def receive_purchase_order(
         raise HTTPException(status_code=400, detail="Purchase Order already received")
 
     po.status = "Received"
+    po_num = format_po_number(po.id)
+    linked_shp = (
+        db.query(Shipment)
+        .filter(Shipment.order_ref == po_num, Shipment.sku == po.sku)
+        .first()
+    )
+    already_applied = bool(linked_shp and linked_shp.inventory_applied)
+
     item = db.query(InventoryItem).filter(InventoryItem.sku == po.sku).first()
-    if item:
-        item.current_stock += po.quantity
-        item.po_drafted = False
-        shipments = db.query(Shipment).all()
-        fc = compute_sku_forecast(item, shipments=shipments, demand_multiplier=1.0)
-        item.daily_burn = fc["dailyBurn"]
-        item.stockout_in_days = fc["stockoutInDays"]
-        item.status = fc["status"]
-        item.recommended_reorder = fc["recommendedReorder"]
-        item.ai_confidence = fc["aiConfidence"]
-        item.forecast_note = fc["forecastNote"]
-        item.series = fc["series"]
+    all_shipments = db.query(Shipment).all()
+    if linked_shp and linked_shp.status != "Delivered":
+        linked_shp.inventory_applied = True
+        deliver_shipment(db, linked_shp, commit=False)
+        all_shipments = db.query(Shipment).all()
+
+    if item and not already_applied:
+        receive_stock(db, item, po.quantity, shipments=all_shipments)
+    elif item:
+        recalculate_sku(db, item, shipments=all_shipments)
 
     db.commit()
     db.refresh(po)
     if item:
         db.refresh(item)
+    if linked_shp:
+        db.refresh(linked_shp)
 
     slack_res = send_po_slack_notification(
         po, item, triggered_by=current_user.full_name, event_type="received"
@@ -615,12 +717,15 @@ def receive_purchase_order(
         if item
         else f"Marked {po.id} Received"
     )
+    if linked_shp:
+        detail += f" · {linked_shp.id} closed"
     if slack_res["sent"]:
         detail += " · Slack confirmed"
 
     return PoActionOut(
         po=PurchaseOrderOut(**serialize_po(po, item)),
-        inventoryItem=_serialize_inventory(item) if item else None,
+        inventoryItem=_serialize_inventory(item, shipments=all_shipments) if item else None,
+        shipment=_serialize_shipment(linked_shp) if linked_shp else None,
         slackSent=slack_res["sent"],
         detail=detail,
     )
@@ -658,7 +763,7 @@ def create_exception_with_nlp(
     )
     existing_count = db.query(ExceptionRecord).count()
     new_id = f"EXC-{305 + existing_count}"
-    now_cet = datetime.now().strftime("Today, %H:%M CET")
+    now_est = datetime.now().strftime("Today, %H:%M EST")
     record = ExceptionRecord(
         id=new_id,
         shipment_id=payload.shipmentId.strip(),
@@ -666,13 +771,13 @@ def create_exception_with_nlp(
         severity=nlp_res["severity"],
         status="Open",
         sla_timer="12h 00m left" if nlp_res["severity"] == "Critical" else "24h 00m left",
-        detected_at=now_cet,
+        detected_at=now_est,
         nlp_entities=nlp_res["entities"],
         description=payload.description.strip(),
         rag_actions=match_playbook_for_incident(
             db, f"{payload.shipmentId}. {payload.title}. {payload.description}"
         ),
-        chat_channel=payload.chatChannel.strip() or "#ops-eu-escalations",
+        chat_channel=payload.chatChannel.strip() or "#ops-us-alerts",
         escalated=False,
         escalated_at=None,
         default_chat_message=f"[{payload.shipmentId.strip()}] {payload.title.strip()} — {payload.description.strip()}",
@@ -776,7 +881,7 @@ def escalate_exception(
         payload.message,
         triggered_by=current_user.full_name,
     )
-    timestamp = datetime.now().strftime("Today, %H:%M CET")
+    timestamp = datetime.now().strftime("Today, %H:%M EST")
     exc.escalated = True
     exc.escalated_at = timestamp
     exc.default_chat_message = payload.message
@@ -897,18 +1002,59 @@ def rescore_all_shipments(
         elif weatherMode == "stress" and shp.id in STRESS_WEATHER_SIGNALS:
             shp.weather_signal = STRESS_WEATHER_SIGNALS[shp.id]
 
+        origin_hub = hubs_by_id.get(shp.origin_id)
         feats = extract_features(
             shp,
-            hubs_by_id.get(shp.origin_id),
+            origin_hub,
             weather_override=weather_override,
         )
         result = score_features(feats)
         shp.risk_score = result["riskScore"]
         shp.confidence = result["confidence"]
         shp.risk_drivers = result["riskDrivers"]
+        shp.mitigations = generate_mitigations(
+            db=db,
+            shipment=shp,
+            features=feats,
+            risk_score=result["riskScore"],
+            origin_hub=origin_hub,
+            drivers=result["riskDrivers"],
+        )
     db.commit()
     invalidate_rag_cache()
     return [_serialize_shipment(s) for s in db.query(Shipment).all()]
+
+
+@app.post("/api/shipments/{shipment_id}/mitigations/refresh", response_model=ShipmentOut)
+def refresh_shipment_mitigations(
+    shipment_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    shp = db.query(Shipment).filter(Shipment.id == shipment_id).first()
+    if not shp:
+        raise HTTPException(status_code=404, detail="Shipment not found")
+    if shp.status in ("Delivered", "Mitigated"):
+        return _serialize_shipment(shp)
+
+    origin_hub = db.query(Hub).filter(Hub.id == shp.origin_id).first()
+    feats = extract_features(shp, origin_hub)
+    result = score_features(feats)
+    shp.risk_score = result["riskScore"]
+    shp.confidence = result["confidence"]
+    shp.risk_drivers = result["riskDrivers"]
+    shp.mitigations = generate_mitigations(
+        db=db,
+        shipment=shp,
+        features=feats,
+        risk_score=result["riskScore"],
+        origin_hub=origin_hub,
+        drivers=result["riskDrivers"],
+    )
+    db.commit()
+    invalidate_rag_cache()
+    db.refresh(shp)
+    return _serialize_shipment(shp)
 
 
 @app.post("/api/risk/simulate", response_model=RiskSimulateOut)

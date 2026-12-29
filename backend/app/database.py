@@ -19,6 +19,31 @@ def ensure_pgvector_extension() -> None:
         conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
 
 
+def ensure_shipment_inventory_columns() -> None:
+    """Non-destructively add Shipment->Inventory link columns on existing DBs."""
+    statements = (
+        [
+            "ALTER TABLE shipments ADD COLUMN IF NOT EXISTS sku VARCHAR(30)",
+            "ALTER TABLE shipments ADD COLUMN IF NOT EXISTS quantity INTEGER",
+            "ALTER TABLE shipments ADD COLUMN IF NOT EXISTS inventory_applied BOOLEAN NOT NULL DEFAULT FALSE",
+            "CREATE INDEX IF NOT EXISTS ix_shipments_sku ON shipments (sku)",
+        ]
+        if not is_sqlite
+        else [
+            "ALTER TABLE shipments ADD COLUMN sku VARCHAR(30)",
+            "ALTER TABLE shipments ADD COLUMN quantity INTEGER",
+            "ALTER TABLE shipments ADD COLUMN inventory_applied BOOLEAN NOT NULL DEFAULT 0",
+        ]
+    )
+    for stmt in statements:
+        try:
+            with engine.begin() as conn:
+                conn.execute(text(stmt))
+        except Exception:
+            # Column/index already exists on SQLite
+            pass
+
+
 def get_db():
     """FastAPI dependency yielding a scoped SQLAlchemy session."""
     db = SessionLocal()

@@ -20,7 +20,7 @@ def get_po_notification_status() -> dict[str, bool]:
 
 
 def format_po_number(po_id: int) -> str:
-    return f"PO-EU-{po_id:04d}"
+    return f"PO-US-{po_id:04d}"
 
 
 def serialize_po(po: PurchaseOrder, item: Optional[InventoryItem] = None) -> dict[str, Any]:
@@ -29,7 +29,7 @@ def serialize_po(po: PurchaseOrder, item: Optional[InventoryItem] = None) -> dic
         "poNumber": format_po_number(po.id),
         "sku": po.sku,
         "skuName": item.name if item else po.sku,
-        "warehouse": item.warehouse if item else "EU Central Hub",
+        "warehouse": item.warehouse if item else "US Central Hub",
         "unitCost": item.unit_cost if item else (po.total_eur // max(1, po.quantity)),
         "supplier": po.supplier,
         "quantity": po.quantity,
@@ -51,7 +51,7 @@ def send_po_slack_notification(
     if not url:
         return {"sent": False, "detail": "Slack webhook not configured"}
 
-    warehouse = item.warehouse if item else "EU Central Hub"
+    warehouse = item.warehouse if item else "US Central Hub"
     sku_name = item.name if item else po.sku
     is_received = event_type == "received"
     icon = "📦" if is_received else "🧾"
@@ -72,7 +72,7 @@ def send_po_slack_notification(
                 {"type": "mrkdwn", "text": f"*SKU:*\n`{po.sku}` — {sku_name}"},
                 {"type": "mrkdwn", "text": f"*Supplier:*\n{po.supplier}"},
                 {"type": "mrkdwn", "text": f"*Quantity:*\n{po.quantity:,} units"},
-                {"type": "mrkdwn", "text": f"*Total Value:*\n€{po.total_eur:,}"},
+                {"type": "mrkdwn", "text": f"*Total Value:*\n${po.total_eur:,}"},
                 {"type": "mrkdwn", "text": f"*Destination DC:*\n{warehouse}"},
                 {"type": "mrkdwn", "text": f"*Status:*\n`{po.status}`"},
             ],
@@ -92,7 +92,7 @@ def send_po_slack_notification(
         resp = get_http_client().post(
             url,
             json={
-                "text": f"{heading} — {po.quantity}x {po.sku} (€{po.total_eur:,}) · {po.supplier}",
+                "text": f"{heading} — {po.quantity}x {po.sku} (${po.total_eur:,}) · {po.supplier}",
                 "blocks": blocks,
             },
             timeout=6.0,

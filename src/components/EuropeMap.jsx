@@ -2,16 +2,16 @@ import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 
-// Exact European hub coordinates (used even when hubs come from /api/hubs)
+// Exact US fulfillment hub coordinates (used even when hubs come from /api/hubs)
 const HUB_COORDS = {
-  'NL-RTM': [51.9244, 4.4777],
-  'BE-ANR': [51.2194, 4.4025],
-  'DE-HAM': [53.5511, 9.9937],
-  'DE-FRA': [50.1109, 8.6821],
-  'FR-LYS': [45.7640, 4.8357],
-  'IT-MIL': [45.4642, 9.1900],
-  'ES-MAD': [40.4168, -3.7038],
-  'PL-GDN': [54.3520, 18.6466],
+  'US-LAX': [34.0522, -118.2437],
+  'US-SEA': [47.6062, -122.3321],
+  'US-DEN': [39.7392, -104.9903],
+  'US-DAL': [32.7767, -96.7970],
+  'US-CHI': [41.8781, -87.6298],
+  'US-ATL': [33.7490, -84.3880],
+  'US-NYC': [40.7128, -74.0060],
+  'US-MIA': [25.7617, -80.1918],
 };
 
 function buildCurvedArc(start, end, steps = 28) {
@@ -75,9 +75,9 @@ export default function EuropeMap({
     if (!containerRef.current || mapRef.current) return;
 
     const map = L.map(containerRef.current, {
-      center: [48.6, 7.8],
-      zoom: 5,
-      minZoom: 4,
+      center: [39.5, -96.5],
+      zoom: 4,
+      minZoom: 3,
       maxZoom: 10,
       zoomControl: true,
       scrollWheelZoom: true,
@@ -208,7 +208,7 @@ export default function EuropeMap({
         marker.addTo(group);
       });
 
-    // Draw European hub nodes
+    // Draw US fulfillment hub nodes
     hubs.forEach((hub) => {
       const coords = hubCoordsById[hub.id];
       if (!coords) return;
@@ -272,7 +272,7 @@ export default function EuropeMap({
                 {hoveredHub.name}
               </p>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Avg Hub Dwell:{' '}
+                Avg Wait Time:{' '}
                 <span className="font-mono font-medium text-slate-800 dark:text-slate-200">
                   {hoveredHub.dwellHrs}h
                 </span>{' '}

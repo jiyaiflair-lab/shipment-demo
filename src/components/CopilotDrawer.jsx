@@ -13,16 +13,16 @@ import { api } from '../api/client';
 import { RAG_KNOWLEDGE_CHIPS } from '../data/controlTowerData';
 
 const QUICK_PROMPTS = [
-  'Give me a 3-point action plan for today’s critical EU shipments and SKU-402.',
-  'Why is SHP-4092 flagged at risk and which EU-GDP SOP applies?',
-  'Summarize Rotterdam port delay impact on Hamburg inventory.',
+  'Give me a 3-point action plan for today’s delayed shipments and SKU-402.',
+  'Why is SHP-4092 delayed and which detour should we take?',
+  'How does the LA port delay affect Chicago headphones inventory?',
 ];
 
 function makeWelcomeMsg(user) {
   const firstName = user?.fullName ? user.fullName.trim().split(/\s+/)[0] : 'Planner';
   return {
     role: 'assistant',
-    text: `Hello ${firstName} — I’m connected to your live European shipment telemetry, ML risk & forecast engines, and SOP library. Ask me anything about today’s corridors or inventory.`,
+    text: `Hello ${firstName} — I’m connected to your live US retail shipments, risk & forecast models, and playbooks. Ask me anything about today’s routes or stock levels.`,
     citations: [],
   };
 }
@@ -31,22 +31,22 @@ function getSessionId() {
   try {
     let sid = localStorage.getItem('meridian_copilot_session');
     if (!sid) {
-      sid = 'eu-ops-main';
+      sid = 'us-ops-main';
       localStorage.setItem('meridian_copilot_session', sid);
     }
     return sid;
   } catch {
-    return 'eu-ops-main';
+    return 'us-ops-main';
   }
 }
 
 function generateLocalFallbackReply(prompt) {
   const q = prompt.toLowerCase();
 
-  if (q.includes('4092') || q.includes('cold') || q.includes('brenner')) {
+  if (q.includes('4092') || q.includes('jacket') || q.includes('i-80') || q.includes('snow')) {
     return {
-      text: 'SHP-4092 (Biologics Cold-Chain) has an 86/100 XGBoost delay risk driven by the Brenner Pass snow & HGV night ban and Austrian border queuing. Thermal holdover remains safe at 3.8°C (EU GDP 2–8°C). Divert via Gotthard RoLa rail-piggyback (Basel → Chiasso) and notify Milan Cold Hub 4h ahead.',
-      citations: ['EU-GDP SOP v3.2', 'Carrier SLA EU §5.3'],
+      text: 'SHP-4092 (Winter Jackets & Fleece) has an 86/100 delay risk due to heavy snow on I-80 in Nebraska. Reroute south via I-70 through Kansas City to save ~11.5 hours (+$590) and alert Chicago Hub early.',
+      citations: ['Weather Guide v3.2', 'SLA Guide §5.3'],
       suggestedAction: {
         label: 'Simulate SHP-4092 Reroute',
         tab: 'risk',
@@ -56,22 +56,23 @@ function generateLocalFallbackReply(prompt) {
   }
 
   if (
-    q.includes('rotterdam') ||
-    q.includes('hamburg') ||
+    q.includes('los angeles') ||
+    q.includes('chicago') ||
     q.includes('4108') ||
     q.includes('402') ||
-    q.includes('inventory')
+    q.includes('inventory') ||
+    q.includes('headphone')
   ) {
     return {
-      text: 'SHP-4108 (EV Power Inverter Assemblies) is held in the Rotterdam Maasvlakte feeder queue, tightening Hamburg Central DC supply for SKU-402 (5.4 Days of Supply). Clear EU ICS2 hold, shift inland leg to DB Cargo rail shuttle, and draft a 450-unit PO with Infineon Munich.',
-      citations: ['EU-ICS2 §4.1', 'Incident #INC-EU-194'],
+      text: 'SHP-4108 (Wireless Headphones & Speakers) is waiting in the Los Angeles port queue, tightening Chicago stock for SKU-402 (5.4 days left). Clear import paperwork, switch to BNSF freight rail, and approve a 450-unit PO with SoundWave Wholesale.',
+      citations: ['Port Delay Guide §4.1', 'Incident #INC-US-194'],
       suggestedAction: { label: 'Open Inventory & Draft PO', tab: 'inventory' },
     };
   }
 
   return {
-    text: 'Today’s EU priority focus:\n1. SHP-4108 (Rotterdam → Hamburg): Clear EU ICS2 flag and shift to DB Cargo rail.\n2. SHP-4092 (Frankfurt → Milan): Divert via Gotthard rail-piggyback.\n3. SKU-402 (48V BMS Controller): Draft 450-unit PO with Infineon Munich.',
-    citations: ['EU-GDP SOP v3.2', 'EU-ICS2 §4.1', 'Incident #INC-EU-194'],
+    text: 'Today’s priority focus:\n1. SHP-4108 (LA → Seattle): Clear paperwork and switch to BNSF rail.\n2. SHP-4092 (Denver → Chicago): Reroute south via I-70.\n3. SKU-402 (Wireless Headphones): Draft 450-unit PO with SoundWave Wholesale.',
+    citations: ['Weather Guide v3.2', 'Port Delay Guide §4.1', 'Incident #INC-US-194'],
     suggestedAction: { label: 'Review Exceptions & Escalate', tab: 'exceptions' },
   };
 }
@@ -85,7 +86,7 @@ export default function CopilotDrawer({
   onClearPendingPrompt,
   onActionNavigate,
 }) {
-  const sessionId = user?.id ? `eu-ops-user-${user.id}` : getSessionId();
+  const sessionId = user?.id ? `us-ops-user-${user.id}` : getSessionId();
   const [messages, setMessages] = useState(() => [makeWelcomeMsg(user)]);
   const [pinnedFocus, setPinnedFocus] = useState(null);
   const [input, setInput] = useState('');
@@ -285,10 +286,12 @@ export default function CopilotDrawer({
                         : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
                     }`}
                   >
-                    {m.mode === 'openai-pgvector'
-                      ? 'OpenAI + pgvector'
+                    {m.mode === 'nvidia-rag'
+                      ? 'NVIDIA NIM + RAG'
                       : m.mode === 'gemini-rag'
                       ? 'Gemini + pgvector'
+                      : m.mode === 'openai-pgvector'
+                      ? 'OpenAI + pgvector'
                       : m.mode === 'mistral-rag'
                       ? 'Mistral + RAG'
                       : m.mode === 'instant-0-tokens'

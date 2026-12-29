@@ -266,21 +266,21 @@ export default function AuthView({
               </div>
               <div>
                 <p className="text-sm font-semibold tracking-tight">Meridian Tower</p>
-                <p className="text-[11px] text-slate-400">EU Supply Chain Control</p>
+                <p className="text-[11px] text-slate-400">US Retail Supply Chain</p>
               </div>
             </div>
 
             <h1 className="mt-8 text-xl font-semibold leading-snug tracking-tight">
-              AI-assisted European logistics, human-in-the-loop control.
+              AI-assisted US retail logistics, human-in-the-loop control.
             </h1>
             <p className="mt-2.5 text-xs leading-relaxed text-slate-400">
-              Monitor European freight hubs, predict transit delays, optimize warehouse safety stock, and dispatch live Slack escalations.
+              Monitor US fulfillment hubs, predict shipping delays, keep top-selling SKUs in stock, and send live Slack alerts.
             </p>
 
             <div className="mt-7 space-y-3 text-xs text-slate-300">
               <div className="flex items-center gap-2.5">
                 <Truck className="h-4 w-4 shrink-0 text-indigo-400" />
-                <span>Live Leaflet European corridor map &amp; OpenWeather telemetry</span>
+                <span>Live US highway map &amp; OpenWeather telemetry</span>
               </div>
               <div className="flex items-center gap-2.5">
                 <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-400" />
@@ -313,7 +313,7 @@ export default function AuthView({
             </h2>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
               {mode === 'login'
-                ? 'Access your European corridors, forecasts, and Copilot memory.'
+                ? 'Access your US routes, forecasts, and Copilot memory.'
                 : 'Register a planner profile stored securely in PostgreSQL.'}
             </p>
           </div>

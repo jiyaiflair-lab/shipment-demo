@@ -1,5 +1,6 @@
 """Live XGBoost inference + SHAP TreeExplainer risk attribution service."""
 
+import math
 from functools import lru_cache
 from typing import Any
 import joblib
@@ -8,67 +9,86 @@ import shap
 import xgboost as xgb
 
 from ml.train_risk_model import ARTIFACT_PATH, FEATURE_LABELS, FEATURE_NAMES, train_and_save
+from .weather_service import HUB_COORDS
 
-# Baseline corridor telemetry per European shipment (mirrors live feeds / port telemetry)
+
+def _fallback_distance_km(origin_id: str, dest_id: str) -> float:
+    c1 = HUB_COORDS.get(origin_id)
+    c2 = HUB_COORDS.get(dest_id)
+    if not c1 or not c2:
+        return 1100.0
+    lat1, lon1, _ = c1
+    lat2, lon2, _ = c2
+    r = 6371.0
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    dphi = math.radians(lat2 - lat1)
+    dlambda = math.radians(lon2 - lon1)
+    a = (
+        math.sin(dphi / 2.0) ** 2
+        + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2.0) ** 2
+    )
+    return round(max(120.0, 2.0 * r * math.atan2(math.sqrt(a), math.sqrt(1.0 - a))), 0)
+
+# Baseline corridor telemetry per US retail shipment (mirrors live feeds / port telemetry)
 SHIPMENT_TELEMETRY = {
     "SHP-4092": {
-        "hub_dwell_hrs": 8.5,
+        "hub_dwell_hrs": 11.2,
         "weather_severity": 8.4,
         "carrier_delay_rate": 0.18,
         "customs_hold": 0,
         "mode_risk": 1,
-        "cold_chain_flag": 1,
-        "distance_km": 670,
+        "cold_chain_flag": 0,
+        "distance_km": 1610,
         "border_crossings": 2,
     },
     "SHP-4108": {
-        "hub_dwell_hrs": 19.2,
+        "hub_dwell_hrs": 18.4,
         "weather_severity": 6.8,
         "carrier_delay_rate": 0.16,
         "customs_hold": 1,
         "mode_risk": 2,
         "cold_chain_flag": 0,
-        "distance_km": 460,
+        "distance_km": 1830,
         "border_crossings": 1,
     },
     "SHP-4115": {
-        "hub_dwell_hrs": 3.4,
+        "hub_dwell_hrs": 4.6,
         "weather_severity": 1.2,
         "carrier_delay_rate": 0.04,
         "customs_hold": 0,
         "mode_risk": 1,
         "cold_chain_flag": 0,
-        "distance_km": 940,
+        "distance_km": 1260,
         "border_crossings": 1,
     },
     "SHP-4121": {
-        "hub_dwell_hrs": 2.2,
+        "hub_dwell_hrs": 3.0,
         "weather_severity": 0.8,
         "carrier_delay_rate": 0.05,
         "customs_hold": 0,
         "mode_risk": 0,
-        "cold_chain_flag": 1,
-        "distance_km": 1450,
+        "cold_chain_flag": 0,
+        "distance_km": 1760,
         "border_crossings": 0,
     },
     "SHP-4129": {
-        "hub_dwell_hrs": 6.0,
+        "hub_dwell_hrs": 5.5,
         "weather_severity": 7.1,
         "carrier_delay_rate": 0.14,
         "customs_hold": 0,
         "mode_risk": 1,
         "cold_chain_flag": 0,
-        "distance_km": 610,
+        "distance_km": 1390,
         "border_crossings": 2,
     },
     "SHP-4084": {
-        "hub_dwell_hrs": 2.0,
+        "hub_dwell_hrs": 2.4,
         "weather_severity": 0.5,
         "carrier_delay_rate": 0.04,
         "customs_hold": 0,
         "mode_risk": 1,
         "cold_chain_flag": 0,
-        "distance_km": 730,
+        "distance_km": 1490,
         "border_crossings": 1,
     },
 }
@@ -102,11 +122,11 @@ def get_model_metadata() -> dict[str, Any]:
 
 
 STRESS_WEATHER_SIGNALS = {
-    "SHP-4092": "Heavy snow + HGV night ban at Brenner Pass",
-    "SHP-4108": "North Sea gale advisory + Maasvlakte berth backlog",
-    "SHP-4115": "Clear A2 / A4 Autobahn corridor",
-    "SHP-4121": "Clear visibility FRA → MAD",
-    "SHP-4129": "Dense river-valley fog along A31 / E19",
+    "SHP-4092": "Heavy snow + overnight truck slowdown on I-80",
+    "SHP-4108": "Pacific coastal swell + LA port yard backlog",
+    "SHP-4115": "Clear highway along I-20 East",
+    "SHP-4121": "Clear skies NYC → MIA",
+    "SHP-4129": "Heavy rain & I-95 traffic slowdown near Richmond",
     "SHP-4084": "Clear",
 }
 
@@ -134,7 +154,10 @@ def extract_features(
             6.5
             if (
                 "snow" in shipment.weather_signal.lower()
+                or "rain" in shipment.weather_signal.lower()
                 or "fog" in shipment.weather_signal.lower()
+                or "swell" in shipment.weather_signal.lower()
+                or "wind" in shipment.weather_signal.lower()
                 or "gale" in shipment.weather_signal.lower()
             )
             else 1.5
@@ -144,10 +167,10 @@ def extract_features(
         "hub_dwell_hrs": dwell,
         "weather_severity": weather,
         "carrier_delay_rate": 0.12 if shipment.delay_hours > 0 else 0.05,
-        "customs_hold": 1.0 if "ics2" in shipment.ai_summary.lower() else 0.0,
+        "customs_hold": 1.0 if ("customs" in shipment.ai_summary.lower() or "paperwork" in shipment.ai_summary.lower()) else 0.0,
         "mode_risk": mode_map.get(shipment.mode, 1.0),
         "cold_chain_flag": 1.0 if shipment.category == "Cold-Chain" else 0.0,
-        "distance_km": 750.0,
+        "distance_km": _fallback_distance_km(shipment.origin_id, shipment.dest_id),
         "border_crossings": 1.0,
     }
 
@@ -218,22 +241,29 @@ def score_features(features: dict[str, float]) -> dict[str, Any]:
 
 
 def apply_mitigation_to_features(features: dict[str, float], mitigation: dict[str, Any]) -> dict[str, float]:
-    """Adjust corridor telemetry features to simulate a What-If mitigation option."""
+    """Adjust corridor telemetry features using explicit featureOverrides (or legacy keyword fallback)."""
     sim = dict(features)
+    overrides = mitigation.get("featureOverrides")
+    if isinstance(overrides, dict) and overrides:
+        for key, val in overrides.items():
+            if key in sim:
+                sim[key] = float(val)
+        return sim
+
     label = mitigation.get("label", "").lower()
 
-    if "air" in label:
+    if "air" in label or "fly" in label:
         sim["mode_risk"] = 0.0
         sim["weather_severity"] = min(sim["weather_severity"], 2.0)
         sim["hub_dwell_hrs"] = min(sim["hub_dwell_hrs"], 3.0)
         sim["border_crossings"] = 0.0
-    elif "gotthard" in label or "rail" in label or "db cargo" in label:
+    elif "rail" in label or "train" in label or "bnsf" in label or "i-70" in label or "i-40" in label:
         sim["weather_severity"] = min(sim["weather_severity"], 2.5)
         sim["hub_dwell_hrs"] = max(2.5, sim["hub_dwell_hrs"] * 0.35)
         sim["customs_hold"] = 0.0
         sim["mode_risk"] = 1.0
         sim["border_crossings"] = max(0.0, sim["border_crossings"] - 1.0)
-    elif "relay" in label or "swap" in label:
+    elif "relay" in label or "swap" in label or "driver" in label:
         sim["hub_dwell_hrs"] = max(2.0, sim["hub_dwell_hrs"] * 0.45)
         sim["weather_severity"] = max(1.5, sim["weather_severity"] * 0.55)
         sim["carrier_delay_rate"] = max(0.04, sim["carrier_delay_rate"] * 0.6)

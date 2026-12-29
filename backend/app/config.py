@@ -9,6 +9,8 @@ class Settings(BaseSettings):
     openai_api_key: str = ""
     gemini_api_key: str = ""
     mistral_api_key: str = ""
+    nvidia_api_key: str = ""
+    nvidia_model: str = "nvidia/nemotron-3.5-lightning-30b-a3b"
     openweather_api_key: str = ""
     slack_webhook_url: str = ""
     slack_po_webhook_url: str = ""

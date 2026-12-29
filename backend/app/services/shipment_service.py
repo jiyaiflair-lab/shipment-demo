@@ -8,14 +8,16 @@ from datetime import datetime, timedelta
 from typing import Any, Optional
 from sqlalchemy.orm import Session
 
-from ..models import Hub, Shipment
+from ..models import Hub, InventoryItem, PurchaseOrder, Shipment
+from .inventory_service import receive_stock, recalculate_sku
+from .mitigation_service import generate_mitigations
 from .risk_service import extract_features, score_features
 from .route_service import get_road_route
 from .weather_service import HUB_COORDS, fetch_hub_weather, openweather_configured
 
 
 def _haversine_km(origin_id: str, dest_id: str) -> float:
-    """Compute approximate great-circle distance in km between two European hubs."""
+    """Compute approximate great-circle distance in km between two US hubs."""
     c1 = HUB_COORDS.get(origin_id)
     c2 = HUB_COORDS.get(dest_id)
     if not c1 or not c2:
@@ -36,13 +38,13 @@ def _haversine_km(origin_id: str, dest_id: str) -> float:
 def _estimate_border_crossings(origin_id: str, dest_id: str, mode: str) -> float:
     if mode == "Air":
         return 0.0
-    c_orig = origin_id.split("-")[0] if "-" in origin_id else ""
-    c_dest = dest_id.split("-")[0] if "-" in dest_id else ""
-    if c_orig == c_dest:
-        return 0.0
-    # Cross-continental corridors typically transit at least one intermediate EU border
-    far_pairs = {("ES", "PL"), ("PL", "ES"), ("IT", "PL"), ("PL", "IT"), ("DE", "IT"), ("ES", "DE")}
-    if (c_orig, c_dest) in far_pairs:
+    coast_pairs = {
+        ("US-LAX", "US-NYC"), ("US-NYC", "US-LAX"),
+        ("US-SEA", "US-MIA"), ("US-MIA", "US-SEA"),
+        ("US-LAX", "US-MIA"), ("US-MIA", "US-LAX"),
+        ("US-SEA", "US-NYC"), ("US-NYC", "US-SEA"),
+    }
+    if (origin_id, dest_id) in coast_pairs:
         return 2.0
     return 1.0
 
@@ -83,57 +85,7 @@ def next_shipment_id(db: Session) -> str:
 
 def next_order_ref(db: Session) -> str:
     count = db.query(Shipment).count()
-    return f"PO-EU-{8500 + count + 1}"
-
-
-def _build_mitigations(
-    mode: str,
-    origin_short: str,
-    dest_short: str,
-    planned_dt: Optional[datetime],
-    predicted_dt: Optional[datetime],
-    delay_hours: float,
-    risk_score: int,
-) -> list[dict[str, Any]]:
-    if risk_score < 58:
-        return []
-
-    base_dt = predicted_dt or planned_dt or (datetime.now() + timedelta(days=2))
-    save_1 = round(max(3.5, delay_hours * 0.65), 1)
-    save_2 = round(max(5.0, delay_hours * 0.9), 1)
-    eta_1 = (base_dt - timedelta(hours=save_1)).strftime("%b %d, %H:%M")
-    eta_2 = (base_dt - timedelta(hours=save_2)).strftime("%b %d, %H:%M")
-
-    if mode == "Ocean":
-        opt1_label = f"Fast-Track Rail Shuttle Diversion ({origin_short} → {dest_short})"
-        opt2_label = f"Priority Air-Bridge Split Batch ({origin_short} → {dest_short})"
-    elif mode == "Air":
-        opt1_label = f"Priority Night Freighter Slot ({origin_short} → {dest_short})"
-        opt2_label = f"Dedicated Express Road Team Relay ({origin_short} → {dest_short})"
-    else:
-        opt1_label = f"EU Rail-Piggyback Corridor Swap ({origin_short} → {dest_short})"
-        opt2_label = f"Express Dual-Driver / Air-Split Dispatch ({origin_short} → {dest_short})"
-
-    return [
-        {
-            "id": "MIT-1",
-            "label": opt1_label,
-            "etaDelta": f"-{save_1} hrs",
-            "newPredictedEta": eta_1,
-            "newRiskScore": max(18, risk_score - 44),
-            "costDelta": "+€640",
-            "recommended": True,
-        },
-        {
-            "id": "MIT-2",
-            "label": opt2_label,
-            "etaDelta": f"-{save_2} hrs",
-            "newPredictedEta": eta_2,
-            "newRiskScore": max(12, risk_score - 58),
-            "costDelta": "+€1,850",
-            "recommended": False,
-        },
-    ]
+    return f"PO-US-{8500 + count + 1}"
 
 
 def create_scored_shipment(db: Session, data: dict[str, Any]) -> Shipment:
@@ -141,9 +93,9 @@ def create_scored_shipment(db: Session, data: dict[str, Any]) -> Shipment:
     origin_hub = db.query(Hub).filter(Hub.id == data["originId"]).first()
     dest_hub = db.query(Hub).filter(Hub.id == data["destId"]).first()
     if not origin_hub:
-        raise ValueError(f"Unknown European origin hub '{data['originId']}'")
+        raise ValueError(f"Unknown US origin hub '{data['originId']}'")
     if not dest_hub:
-        raise ValueError(f"Unknown European destination hub '{data['destId']}'")
+        raise ValueError(f"Unknown US destination hub '{data['destId']}'")
     if origin_hub.id == dest_hub.id:
         raise ValueError("Origin and destination hubs must be different")
 
@@ -152,7 +104,7 @@ def create_scored_shipment(db: Session, data: dict[str, Any]) -> Shipment:
     temperature = data.get("temperature") or "Ambient (15–25°C)"
     is_cold = category == "Cold-Chain" or "2–8" in temperature or "cold" in temperature.lower() or "-" in temperature
 
-    weather_signal = "Clear EU corridor telemetry"
+    weather_signal = "Clear US highway telemetry"
     weather_override: Optional[float] = None
     if openweather_configured():
         try:
@@ -161,7 +113,7 @@ def create_scored_shipment(db: Session, data: dict[str, Any]) -> Shipment:
                 weather_signal = live["signalText"]
                 weather_override = float(live["severity"])
         except Exception:
-            weather_signal = "OpenWeather fallback · Standard EU corridor"
+            weather_signal = "OpenWeather fallback · Standard US corridor"
 
     distance_km = _haversine_km(origin_hub.id, dest_hub.id)
     if mode == "Road":
@@ -191,6 +143,9 @@ def create_scored_shipment(db: Session, data: dict[str, Any]) -> Shipment:
         risk_score=15,
         confidence=85,
         value_eur=int(data["valueEur"]),
+        sku=(data.get("sku") or "").strip().upper() or None,
+        quantity=int(data["quantity"]) if data.get("quantity") else None,
+        inventory_applied=False,
         planned_eta=planned_eta_str,
         predicted_eta=planned_eta_str,
         delay_hours=0.0,
@@ -251,18 +206,17 @@ def create_scored_shipment(db: Session, data: dict[str, Any]) -> Shipment:
     draft.delay_hours = delay_hours
     draft.ai_summary = ai_summary
     draft.risk_drivers = scored["riskDrivers"]
-    draft.mitigations = _build_mitigations(
-        mode=mode,
-        origin_short=origin_hub.short,
-        dest_short=dest_hub.short,
-        planned_dt=planned_dt,
-        predicted_dt=predicted_dt,
-        delay_hours=delay_hours,
+    draft.mitigations = generate_mitigations(
+        db=db,
+        shipment=draft,
+        features=feats,
         risk_score=risk_score,
+        origin_hub=origin_hub,
+        drivers=scored["riskDrivers"],
     )
     draft.milestones = [
         {"label": f"Dispatched from {origin_hub.name}", "time": now_str, "state": "done"},
-        {"label": f"EU {mode} Corridor Transit ({int(distance_km)} km)", "time": "Live Telemetry", "state": "active"},
+        {"label": f"US {mode} Corridor Transit ({int(distance_km)} km)", "time": "Live Telemetry", "state": "active"},
         {"label": f"Arrival Check at {dest_hub.short}", "time": f"Est. {predicted_eta_str}", "state": "upcoming"},
         {"label": "Final Receiving Dock Confirmation", "time": f"Target {planned_eta_str}", "state": "upcoming"},
     ]
@@ -270,11 +224,17 @@ def create_scored_shipment(db: Session, data: dict[str, Any]) -> Shipment:
     db.add(draft)
     db.commit()
     db.refresh(draft)
+
+    if draft.sku:
+        linked_item = db.query(InventoryItem).filter(InventoryItem.sku == draft.sku).first()
+        if linked_item:
+            recalculate_sku(db, linked_item, shipments=db.query(Shipment).all())
+            db.commit()
     return draft
 
 
 def import_shipments_from_csv(db: Session, csv_text: str) -> dict[str, Any]:
-    """Parse CSV text, validate European shipment rows, score and persist each valid row."""
+    """Parse CSV text, validate US retail shipment rows, score and persist each valid row."""
     cleaned = (csv_text or "").strip()
     if not cleaned:
         raise ValueError("CSV content is empty")
@@ -305,11 +265,13 @@ def import_shipments_from_csv(db: Session, csv_text: str) -> dict[str, Any]:
                 "cargo": row.get("cargo") or "",
                 "category": row.get("category") or "Industrial",
                 "mode": mode_raw,
-                "carrier": row.get("carrier") or "DHL Freight EU",
+                "carrier": row.get("carrier") or "UPS Freight",
                 "originId": (row.get("originid") or row.get("origin_id") or "").upper(),
                 "destId": (row.get("destid") or row.get("dest_id") or "").upper(),
                 "plannedEta": row.get("plannedeta") or row.get("planned_eta") or "",
-                "valueEur": int(float(row.get("valueeur") or row.get("value_eur") or 50000)),
+                "valueEur": int(float(row.get("valueusd") or row.get("value_usd") or row.get("valueeur") or row.get("value_eur") or 50000)),
+                "sku": (row.get("sku") or "").upper() or None,
+                "quantity": int(float(row.get("quantity") or row.get("qty"))) if (row.get("quantity") or row.get("qty")) else None,
                 "temperature": row.get("temperature") or "Ambient (15–25°C)",
                 "slaRemainingHrs": int(float(row.get("slaremaininghrs") or row.get("sla_remaining_hrs") or 36)),
                 "orderRef": row.get("orderref") or row.get("order_ref") or "",
@@ -327,7 +289,7 @@ def import_shipments_from_csv(db: Session, csv_text: str) -> dict[str, Any]:
 
 def deliver_shipment(db: Session, shipment: Shipment, commit: bool = True) -> Shipment:
     """Mark all transit milestones complete and transition shipment to Delivered."""
-    now_str = datetime.now().strftime("Today, %H:%M CET")
+    now_str = datetime.now().strftime("Today, %H:%M EST")
     short_now = datetime.now().strftime("%b %d, %H:%M")
 
     updated_milestones: list[dict[str, Any]] = []
@@ -341,7 +303,7 @@ def deliver_shipment(db: Session, shipment: Shipment, commit: bool = True) -> Sh
     if not updated_milestones:
         updated_milestones = [
             {"label": f"Dispatched from {shipment.origin}", "time": short_now, "state": "done"},
-            {"label": f"e-CMR Signed at {shipment.destination}", "time": short_now, "state": "done"},
+            {"label": f"Delivery receipt signed at {shipment.destination}", "time": short_now, "state": "done"},
         ]
 
     shipment.milestones = updated_milestones
@@ -353,8 +315,30 @@ def deliver_shipment(db: Session, shipment: Shipment, commit: bool = True) -> Sh
     shipment.predicted_eta = short_now
     shipment.mitigations = []
     shipment.ai_summary = (
-        f"Delivered to {shipment.destination} ({now_str}). All EU corridor checkpoints and e-CMR verified."
+        f"Delivered to {shipment.destination} ({now_str}). Delivery receipt signed and logged."
     )
+
+    # Idempotent end-to-end stock update when linked to an Inventory SKU
+    if shipment.sku and int(shipment.quantity or 0) > 0 and not shipment.inventory_applied:
+        item = db.query(InventoryItem).filter(InventoryItem.sku == shipment.sku).first()
+        if item:
+            all_shipments = db.query(Shipment).all()
+            receive_stock(db, item, int(shipment.quantity), shipments=all_shipments)
+            shipment.inventory_applied = True
+            shipment.ai_summary += f" Added +{shipment.quantity} units to {item.sku} ({item.warehouse})."
+
+            # Close linked PO if this shipment fulfilled it
+            if shipment.order_ref and shipment.order_ref.startswith("PO-US-"):
+                m_po = re.search(r"(\d+)$", shipment.order_ref)
+                if m_po:
+                    po = (
+                        db.query(PurchaseOrder)
+                        .filter(PurchaseOrder.id == int(m_po.group(1)))
+                        .first()
+                    )
+                    if po and po.sku == shipment.sku and po.status != "Received":
+                        po.status = "Received"
+
     if commit:
         db.commit()
         db.refresh(shipment)
@@ -402,7 +386,7 @@ def advance_shipment_progress(db: Session, shipment: Shipment, commit: bool = Tr
 
 
 def tick_fleet_telemetry(db: Session) -> dict[str, Any]:
-    """Advance active shipments step-by-step and refresh European hub dwell telemetry."""
+    """Advance active shipments step-by-step and refresh US hub wait-time telemetry."""
     hubs = db.query(Hub).all()
     for idx, hub in enumerate(hubs):
         # Smooth realistic congestion fluctuation (-0.4h to +0.5h bounded)

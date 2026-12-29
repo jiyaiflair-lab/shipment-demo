@@ -14,6 +14,7 @@ function ModeIcon({ mode }) {
 export default function ShipmentsView({
   shipments,
   hubs = [],
+  inventory = [],
   backendConnected = false,
   searchQuery,
   onSelectShipment,
@@ -201,6 +202,7 @@ export default function ShipmentsView({
         open={newOpen}
         onClose={() => setNewOpen(false)}
         hubs={hubs}
+        inventory={inventory}
         backendConnected={backendConnected}
         onCreate={onCreateShipment}
       />

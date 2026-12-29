@@ -381,7 +381,24 @@ export default function InventoryView({
                       <StatusPill status={item.poDrafted ? 'PO Drafted' : item.status} />
                     </td>
                     <td className="px-4 py-3.5 text-right font-mono font-medium text-slate-900 tabular-nums dark:text-slate-100">
-                      {item.currentStock}
+                      <div>{item.currentStock}</div>
+                      {item.inboundQty > 0 && (
+                        <div
+                          className={`mt-0.5 text-[10px] font-medium ${
+                            item.inboundDelayedQty > 0
+                              ? 'text-amber-600 dark:text-amber-400'
+                              : 'text-emerald-600 dark:text-emerald-400'
+                          }`}
+                          title={
+                            item.inboundDelayedQty > 0
+                              ? `${item.inboundDelayedQty} inbound units are delayed/at risk`
+                              : 'On-time inbound shipment units'
+                          }
+                        >
+                          +{item.inboundQty} inbound
+                          {item.inboundDelayedQty > 0 ? ' ⚠' : ''}
+                        </div>
+                      )}
                     </td>
                     <td className="px-4 py-3.5 text-right font-mono text-slate-500 tabular-nums dark:text-slate-400">
                       {item.safetyStock}

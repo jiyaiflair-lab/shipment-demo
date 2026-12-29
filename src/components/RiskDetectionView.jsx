@@ -309,7 +309,17 @@ export default function RiskDetectionView({
                                     Recommended
                                   </span>
                                 )}
+                                {m.citation && (
+                                  <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                                    {m.citation}
+                                  </span>
+                                )}
                               </div>
+                              {m.rationale && (
+                                <p className="mt-1 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
+                                  {m.rationale}
+                                </p>
+                              )}
                               <div className="mt-1.5 flex flex-wrap items-center gap-4 text-[11px] text-slate-600 dark:text-slate-400">
                                 <span>
                                   Impact:{' '}

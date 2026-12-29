@@ -1,4 +1,4 @@
-"""Multi-provider RAG service (OpenAI -> Gemini -> Mistral -> Local PostgreSQL Fallback)."""
+"""Multi-provider RAG service (NVIDIA -> Gemini -> Mistral -> OpenAI -> Local Fallback)."""
 
 from datetime import datetime
 from collections import OrderedDict
@@ -30,10 +30,11 @@ _MAX_EMBED_CACHE = 128
 _MAX_RESP_CACHE = 64
 _RESP_TTL_SECS = 180.0
 
-# Skip quota-exhausted / unauthorized providers for 10m and cache the fastest working Gemini model
+# Skip quota-exhausted / unauthorized providers for 10m and cache the fastest working models
 _PROVIDER_COOLDOWN: dict[str, float] = {}
 _COOLDOWN_SECS = 600.0
 _WORKING_GEMINI_MODEL: Optional[str] = None
+_WORKING_NVIDIA_MODEL: Optional[str] = None
 
 
 def _is_in_cooldown(provider: str) -> bool:
@@ -81,15 +82,16 @@ def _clean_key(raw: str) -> str:
 
 def _configured_providers() -> dict[str, bool]:
     return {
-        "openai": bool(_clean_key(settings.openai_api_key)),
+        "nvidia": bool(_clean_key(settings.nvidia_api_key)),
         "gemini": bool(_clean_key(settings.gemini_api_key)),
         "mistral": bool(_clean_key(settings.mistral_api_key)),
+        "openai": bool(_clean_key(settings.openai_api_key)),
     }
 
 
 def _any_llm_ready() -> bool:
     p = _configured_providers()
-    return p["openai"] or p["gemini"] or p["mistral"]
+    return p["nvidia"] or p["gemini"] or p["mistral"] or p["openai"]
 
 
 def _short_error(exc: Exception) -> str:
@@ -144,18 +146,9 @@ def _embed_with_gemini(texts: list[str]) -> list[list[float]]:
 
 
 def _embed_texts(texts: list[str]) -> tuple[list[list[float]], str]:
-    """Try OpenAI embeddings first (unless cooled down), then Gemini 1536-d embeddings."""
+    """Try Gemini 1536-d embeddings first (unless cooled down), then OpenAI embeddings."""
     providers = _configured_providers()
     errors = []
-
-    if providers["openai"] and not _is_in_cooldown("openai_embed"):
-        try:
-            return _embed_with_openai(texts), "openai"
-        except Exception as exc:
-            _mark_cooldown_if_quota_or_auth("openai_embed", exc)
-            msg = _short_error(exc)
-            errors.append(f"OpenAI: {msg}")
-            print(f"[RAG OpenAI Embed Error] {msg}")
 
     if providers["gemini"] and not _is_in_cooldown("gemini_embed"):
         try:
@@ -166,7 +159,78 @@ def _embed_texts(texts: list[str]) -> tuple[list[list[float]], str]:
             errors.append(f"Gemini: {msg}")
             print(f"[RAG Gemini Embed Error] {msg}")
 
+    if providers["openai"] and not _is_in_cooldown("openai_embed"):
+        try:
+            return _embed_with_openai(texts), "openai"
+        except Exception as exc:
+            _mark_cooldown_if_quota_or_auth("openai_embed", exc)
+            msg = _short_error(exc)
+            errors.append(f"OpenAI: {msg}")
+            print(f"[RAG OpenAI Embed Error] {msg}")
+
     raise RuntimeError("; ".join(errors) or "No active embedding provider available")
+
+
+def _chat_nvidia(system_prompt: str, human_prompt: str) -> str:
+    global _WORKING_NVIDIA_MODEL
+    api_key = _clean_key(settings.nvidia_api_key)
+    client = get_http_client()
+    configured_model = (settings.nvidia_model or "").strip() or "nvidia/nemotron-3.5-lightning-30b-a3b"
+    candidates_list = []
+    for m in (
+        _WORKING_NVIDIA_MODEL,
+        configured_model,
+        "nvidia/nemotron-3.5-lightning-30b-a3b",
+        "google/gemma-3-12b-it",
+        "nvidia/nemotron-3.5-bolt-e4b",
+    ):
+        if m and m not in candidates_list:
+            candidates_list.append(m)
+
+    last_exc = None
+    for model_name in candidates_list:
+        for attempt_cfg in (
+            {"json_mode": True, "no_think": True},
+            {"json_mode": False, "no_think": True},
+            {"json_mode": False, "no_think": False},
+        ):
+            payload: dict[str, Any] = {
+                "model": model_name,
+                "temperature": 0.2,
+                "max_tokens": 300,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": human_prompt},
+                ],
+            }
+            if attempt_cfg["json_mode"]:
+                payload["response_format"] = {"type": "json_object"}
+            if attempt_cfg["no_think"]:
+                payload["chat_template_kwargs"] = {"enable_thinking": False}
+            try:
+                resp = client.post(
+                    "https://integrate.api.nvidia.com/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {api_key}"},
+                    json=payload,
+                    timeout=httpx.Timeout(25.0, connect=8.0),
+                )
+                resp.raise_for_status()
+                content = (resp.json()["choices"][0]["message"].get("content") or "").strip()
+                if not content:
+                    raise ValueError(f"Empty content from {model_name}")
+                _WORKING_NVIDIA_MODEL = model_name
+                return content
+            except httpx.HTTPStatusError as exc:
+                last_exc = exc
+                if exc.response.status_code == 400:
+                    continue
+                if exc.response.status_code in (404, 410, 503):
+                    break
+                raise
+            except ValueError as exc:
+                last_exc = exc
+                continue
+    raise last_exc
 
 
 def _chat_openai(system_prompt: str, human_prompt: str) -> str:
@@ -310,15 +374,18 @@ def get_copilot_status(db: Session) -> dict[str, Any]:
     embedded = sum(1 for d in docs if d.embedding is not None)
     providers = _configured_providers()
 
-    if providers["openai"]:
-        active_mode = "openai-pgvector"
-        model = "gpt-4o-mini (fallback: Gemini → Mistral)"
+    if providers["nvidia"]:
+        active_mode = "nvidia-rag"
+        model = f"{_WORKING_NVIDIA_MODEL or settings.nvidia_model} (fallback: Gemini → Mistral → OpenAI)"
     elif providers["gemini"]:
         active_mode = "gemini-rag"
-        model = "gemini-3.5-flash-lite (fallback: Mistral)"
+        model = "gemini-2.5-flash (fallback: Mistral → OpenAI)"
     elif providers["mistral"]:
         active_mode = "mistral-rag"
-        model = "mistral-small-latest"
+        model = "mistral-small-latest (fallback: OpenAI)"
+    elif providers["openai"]:
+        active_mode = "openai-pgvector"
+        model = "gpt-4o-mini"
     else:
         active_mode = "local-rag-fallback"
         model = "live-postgres-rag"
@@ -361,22 +428,20 @@ def retrieve_knowledge(db: Session, query: str, top_k: int = 3) -> list[Knowledg
         except Exception as exc:
             print(f"[RAG Vector Retrieval Fallback] {exc}")
 
-    stop = {"eu", "sop", "the", "and", "for", "with", "what", "which", "how", "why", "give", "today", "s"}
+    stop = {"us", "sop", "guide", "the", "and", "for", "with", "what", "which", "how", "why", "give", "today", "s"}
     tokens = set(re.findall(r"[a-z0-9\-]+", query.lower())) - stop
     synonyms = {
-        "4092": {"gdp", "brenner", "gotthard", "milan", "cold", "biologics"},
-        "4108": {"rotterdam", "ics2", "hamburg", "feeder", "maasvlakte", "rail"},
-        "402": {"procurement", "hamburg", "bms", "reorder", "stockout"},
-        "cold": {"gdp", "brenner", "cryo", "thermal", "milan"},
-        "vaccines": {"gdp", "brenner", "cold", "cryo"},
-        "austrian": {"gdp", "brenner", "gotthard"},
-        "snow": {"gdp", "brenner", "gotthard"},
-        "port": {"ics2", "rotterdam", "maasvlakte", "feeder", "inc-eu-194"},
-        "anchorage": {"ics2", "rotterdam", "inc-eu-194"},
-        "container": {"ics2", "rotterdam", "inc-eu-194"},
-        "october": {"inc-eu-194"},
-        "inventory": {"procurement", "stockout", "reorder"},
-        "plan": {"gdp", "ics2", "procurement", "inc-eu-194"},
+        "4092": {"weather", "i-80", "i-70", "denver", "chicago", "snow", "jackets"},
+        "4108": {"port", "los", "angeles", "seattle", "customs", "bnsf", "rail", "inc-us-194", "headphones"},
+        "402": {"restock", "chicago", "headphones", "reorder", "stockout"},
+        "cold": {"sla", "chilled", "juice", "chocolate", "denver"},
+        "snow": {"weather", "i-80", "i-70", "detour"},
+        "port": {"port", "los", "angeles", "backlog", "bnsf", "inc-us-194"},
+        "traffic": {"highway", "i-95", "charlotte", "driver"},
+        "rain": {"highway", "i-95", "charlotte", "driver"},
+        "october": {"inc-us-194"},
+        "inventory": {"restock", "stockout", "reorder"},
+        "plan": {"weather", "port", "restock", "inc-us-194"},
     }
     expanded = set(tokens)
     for tok in tokens:
@@ -448,18 +513,18 @@ def _build_live_ops_context(db: Session) -> dict[str, Any]:
 
 def _pick_suggested_action(question: str, ops: dict[str, Any]) -> Optional[dict[str, str]]:
     q = question.lower()
-    if "4092" in q or "brenner" in q or "cold" in q or "milan" in q or "vaccine" in q or "snow" in q:
+    if "4092" in q or "i-80" in q or "denver" in q or "jacket" in q or "snow" in q:
         shp = next((s for s in ops["shipments"] if s["id"] == "SHP-4092"), None)
         if shp and shp["status"] != "Mitigated":
             return {"label": "Simulate SHP-4092 Reroute", "tab": "risk", "shipmentId": "SHP-4092"}
-    if "402" in q or "inventory" in q or "stock" in q or "reorder" in q or "sku" in q:
+    if "402" in q or "inventory" in q or "stock" in q or "reorder" in q or "sku" in q or "headphone" in q:
         return {"label": "Open Inventory & Forecast", "tab": "inventory"}
     if "exception" in q or "escalat" in q or "chat" in q:
         return {"label": "Review Exceptions & Escalate", "tab": "exceptions"}
-    if "4108" in q or "rotterdam" in q or "hamburg" in q or "north sea" in q:
+    if "4108" in q or "los angeles" in q or "seattle" in q or "port" in q:
         shp = next((s for s in ops["shipments"] if s["id"] == "SHP-4108"), None)
         if shp and shp["status"] != "Mitigated":
-            return {"label": "Simulate SHP-4108 Mitigation", "tab": "risk", "shipmentId": "SHP-4108"}
+            return {"label": "Simulate SHP-4108 Rail Switch", "tab": "risk", "shipmentId": "SHP-4108"}
     return {"label": "Open Risk Intelligence", "tab": "risk"}
 
 
@@ -489,7 +554,7 @@ _SMALL_TALK = {
 
 
 def _ascii_fold(text: str) -> str:
-    """Fold accents (e.g. Gdańsk -> gdansk) so search matches regardless of diacritics."""
+    """Fold accents so search matches regardless of diacritics."""
     return (
         unicodedata.normalize("NFKD", text or "")
         .encode("ascii", "ignore")
@@ -684,7 +749,7 @@ def _merge_pinned(existing: list[str], new_items: list[str], limit: int = 3) -> 
 
 
 def _get_or_create_session(db: Session, session_id: str) -> CopilotSession:
-    sid = (session_id or "default-eu-ops").strip()[:80] or "default-eu-ops"
+    sid = (session_id or "default-us-ops").strip()[:80] or "default-us-ops"
     sess = db.query(CopilotSession).filter(CopilotSession.session_id == sid).first()
     if not sess:
         sess = CopilotSession(
@@ -795,14 +860,14 @@ def answer_copilot_query(
     db: Session,
     question: str,
     history: Optional[list[dict[str, str]]] = None,
-    session_id: str = "default-eu-ops",
+    session_id: str = "default-us-ops",
 ) -> dict[str, Any]:
     """Answer via spaCy Pinned Focus + 2-Turn History -> Cache -> OpenAI -> Gemini -> Mistral -> DB."""
     sess = _get_or_create_session(db, session_id)
     clean_q = re.sub(r"[^\w\s]", "", question.strip().lower())
     if clean_q in _SMALL_TALK:
         return {
-            "answer": "Hi! Ask me about any EU shipment (e.g. SHP-4092), SKU stockout risk, or SOP.",
+            "answer": "Hi! Ask me about any US shipment (e.g. SHP-4092), low-stock SKU, or playbook.",
             "citations": [],
             "suggestedAction": None,
             "mode": "instant-0-tokens",
@@ -866,10 +931,10 @@ def answer_copilot_query(
     )
 
     system_prompt = (
-        "You are Meridian Tower Copilot for EU supply chain ops. "
-        "Engines: Delay risk uses XGBoost + TreeSHAP (8 params: dwell, live OpenWeather, carrier delay rate, EU ICS2 hold, mode, cold-chain, distance, borders); "
+        "You are Meridian Tower Copilot for US retail & e-commerce supply chain ops. "
+        "Engines: Delay risk uses XGBoost + TreeSHAP (8 params: wait time, live OpenWeather, carrier late rate, paperwork hold, mode, chilled flag, distance, checkpoints); "
         "Demand uses Sklearn Quantile GBR. "
-        "Use ONLY provided Focus, SOPs, DB lines, and Prev context. "
+        "Use ONLY provided Focus, SOPs, DB lines, and Prev context. Write in clear, plain English using $ USD. "
         "Keep 'answer' ultra-concise (1-3 short sentences or <=3 bullets, MAX 55 words). "
         "Return ONLY valid JSON: "
         f'{{"answer":"...", "citations":["subset of {valid_ids}"], '
@@ -879,9 +944,10 @@ def answer_copilot_query(
 
     providers = _configured_providers()
     chain = [
-        ("openai", "openai-pgvector", _chat_openai),
+        ("nvidia", "nvidia-rag", _chat_nvidia),
         ("gemini", "gemini-rag", _chat_gemini),
         ("mistral", "mistral-rag", _chat_mistral),
+        ("openai", "openai-pgvector", _chat_openai),
     ]
     errors = []
 
@@ -894,6 +960,10 @@ def answer_copilot_query(
         try:
             raw = fn(system_prompt, human_prompt)
             raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.DOTALL)
+            if not raw.startswith("{"):
+                m_json = re.search(r"\{.*\}", raw, flags=re.DOTALL)
+                if m_json:
+                    raw = m_json.group(0)
             parsed = json.loads(raw)
 
             citations = [c for c in parsed.get("citations", []) if c in valid_ids] or valid_ids[:2]
@@ -926,13 +996,13 @@ def answer_copilot_query(
 
 
 def match_playbook_for_incident(db: Session, text: str) -> list[dict[str, Any]]:
-    """Retrieve matching European SOP playbooks when logging a new exception."""
+    """Retrieve matching US retail ops guides when logging a new exception."""
     docs = retrieve_knowledge(db, text, top_k=2)
     if not docs:
         return [
             {
-                "action": "Review carrier SLA and corridor telemetry",
-                "citation": "EU-GDP SOP v3.2",
+                "action": "Review carrier ETA and highway/weather status",
+                "citation": "Weather Guide v3.2",
                 "recovery": "Pending operator review",
                 "confidence": 82,
             }

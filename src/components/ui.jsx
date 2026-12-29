@@ -134,9 +134,9 @@ export function Sparkline({ points = [], color = '#4F46E5' }) {
 }
 
 export function formatCurrency(amount) {
-  return new Intl.NumberFormat('en-IE', {
+  return new Intl.NumberFormat('en-US', {
     style: 'currency',
-    currency: 'EUR',
+    currency: 'USD',
     maximumFractionDigits: 0,
   }).format(amount);
 }

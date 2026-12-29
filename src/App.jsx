@@ -26,11 +26,11 @@ import CopilotDrawer from './components/CopilotDrawer';
 const VIEW_META = {
   overview: {
     title: 'Supply Chain Control Tower',
-    subtitle: 'European corridor telemetry, predictive risk alerts, and human-in-the-loop actions',
+    subtitle: 'Live US retail routes, delay risk alerts, and human-approved actions',
   },
   shipments: {
     title: 'Shipment Tracking',
-    subtitle: 'Real-time EU transit ledger comparing planned SLAs against AI-predicted ETAs',
+    subtitle: 'Real-time US transit ledger comparing planned ETAs against AI predictions',
   },
   risk: {
     title: 'Predictive Risk Detection',
@@ -38,7 +38,7 @@ const VIEW_META = {
   },
   inventory: {
     title: 'Inventory & Demand Forecasting',
-    subtitle: 'European DC health, probabilistic demand curves, and smart reorder approvals',
+    subtitle: 'US warehouse stock health, demand forecasts, and smart reorder approvals',
   },
   exceptions: {
     title: 'Exception Management',
@@ -176,7 +176,7 @@ export default function App() {
 
   const handleResetDemo = async () => {
     if (!backendConnected) return;
-    if (!window.confirm('Reset shipments, inventory, purchase orders, and exceptions back to the clean 12-shipment European demo dataset?')) {
+    if (!window.confirm('Reset shipments, inventory, purchase orders, and exceptions back to the clean 12-shipment US retail dataset?')) {
       return;
     }
     try {
@@ -238,8 +238,11 @@ export default function App() {
       try {
         const updated = await api.mitigateShipment(shipmentId, mitigation.id);
         setShipments((prev) => prev.map((s) => (s.id === shipmentId ? updated : s)));
-      } catch {
-        // keep optimistic state
+        const freshInv = await api.getInventory();
+        setInventory(freshInv);
+      } catch (err) {
+        showToast(err.message || 'Failed to apply mitigation');
+        return;
       }
     }
     showToast(`Mitigation approved for ${shipmentId} (${mitigation.etaDelta})`);
@@ -283,7 +286,7 @@ export default function App() {
       setPurchaseOrders((prev) => [
         {
           id: nextId,
-          poNumber: `PO-EU-${String(nextId).padStart(4, '0')}`,
+          poNumber: `PO-US-${String(nextId).padStart(4, '0')}`,
           sku: targetItem.sku,
           skuName: targetItem.name,
           warehouse: targetItem.warehouse,
@@ -306,6 +309,14 @@ export default function App() {
       setPurchaseOrders((prev) =>
         prev.map((p) => (p.id === poId ? res.po : p))
       );
+      if (res.shipment) {
+        setShipments((prev) => [res.shipment, ...prev.filter((s) => s.id !== res.shipment.id)]);
+      }
+      if (res.inventoryItem) {
+        setInventory((prev) =>
+          prev.map((i) => (i.sku === res.inventoryItem.sku ? res.inventoryItem : i))
+        );
+      }
       showToast(res.detail || `${res.po.poNumber} marked Ordered`);
       return res;
     }
@@ -325,6 +336,11 @@ export default function App() {
       if (res.inventoryItem) {
         setInventory((prev) =>
           prev.map((i) => (i.sku === res.inventoryItem.sku ? res.inventoryItem : i))
+        );
+      }
+      if (res.shipment) {
+        setShipments((prev) =>
+          prev.map((s) => (s.id === res.shipment.id ? res.shipment : s))
         );
       }
       showToast(res.detail || `${res.po.poNumber} received into warehouse stock`);
@@ -451,6 +467,10 @@ export default function App() {
   const handleCreateShipment = async (payload) => {
     const created = await api.createShipment(payload);
     setShipments((prev) => [created, ...prev]);
+    if (created.sku) {
+      const freshInv = await api.getInventory();
+      setInventory(freshInv);
+    }
     showToast(
       `Shipment ${created.id} created & scored (${created.riskScore}/100 ML risk)`
     );
@@ -461,6 +481,8 @@ export default function App() {
     const res = await api.importShipmentsCsv(csvText);
     if (res.shipments?.length) {
       setShipments((prev) => [...res.shipments, ...prev]);
+      const freshInv = await api.getInventory();
+      setInventory(freshInv);
     }
     showToast(
       `Imported ${res.imported} shipment${res.imported === 1 ? '' : 's'}${
@@ -474,9 +496,19 @@ export default function App() {
     if (backendConnected) {
       const updated = await api.advanceShipment(shipmentId);
       setShipments((prev) => prev.map((s) => (s.id === shipmentId ? updated : s)));
+      if (updated.status === 'Delivered' && updated.sku) {
+        const [freshInv, freshPos] = await Promise.all([
+          api.getInventory(),
+          api.getPurchaseOrders(),
+        ]);
+        setInventory(freshInv);
+        setPurchaseOrders(freshPos);
+      }
       showToast(
         updated.status === 'Delivered'
-          ? `${shipmentId} marked Delivered`
+          ? updated.inventoryApplied
+            ? `${shipmentId} delivered · +${updated.quantity} units added to ${updated.sku}`
+            : `${shipmentId} marked Delivered`
           : `${shipmentId} advanced to next transit checkpoint`
       );
       return updated;
@@ -505,7 +537,19 @@ export default function App() {
     if (backendConnected) {
       const updated = await api.deliverShipment(shipmentId);
       setShipments((prev) => prev.map((s) => (s.id === shipmentId ? updated : s)));
-      showToast(`${shipmentId} marked Delivered (e-CMR verified)`);
+      if (updated.sku) {
+        const [freshInv, freshPos] = await Promise.all([
+          api.getInventory(),
+          api.getPurchaseOrders(),
+        ]);
+        setInventory(freshInv);
+        setPurchaseOrders(freshPos);
+      }
+      showToast(
+        updated.inventoryApplied && updated.sku
+          ? `${shipmentId} delivered · +${updated.quantity} units added to ${updated.sku}`
+          : `${shipmentId} marked Delivered (receipt signed)`
+      );
       return updated;
     }
     setShipments((prev) =>
@@ -532,8 +576,10 @@ export default function App() {
         const res = await api.tickTelemetry();
         setHubs(res.hubs);
         setShipments(res.shipments);
+        if (res.inventory?.length) setInventory(res.inventory);
+        if (res.purchaseOrders?.length) setPurchaseOrders(res.purchaseOrders);
         if (res.deliveredIds?.length) {
-          showToast(`Telemetry update: ${res.deliveredIds.join(', ')} Delivered`);
+          showToast(`Telemetry update: ${res.deliveredIds.join(', ')} Delivered (inventory updated)`);
         }
       } catch {
         // ignore transient tick errors
@@ -641,6 +687,7 @@ export default function App() {
               <ShipmentsView
                 shipments={shipments}
                 hubs={hubs}
+                inventory={inventory}
                 backendConnected={backendConnected}
                 searchQuery={searchQuery}
                 onSelectShipment={(s) => setSelectedShipmentId(s.id)}

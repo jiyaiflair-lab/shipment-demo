@@ -146,15 +146,15 @@ export const api = {
     request(`/api/exceptions/${encodeURIComponent(exceptionId)}/logs`),
   getKnowledge: () => request('/api/knowledge'),
   getCopilotStatus: () => request('/api/copilot/status'),
-  getCopilotSession: (sessionId = 'default-eu-ops') =>
+  getCopilotSession: (sessionId = 'default-us-ops') =>
     request(`/api/copilot/session/${encodeURIComponent(sessionId)}`),
-  clearCopilotSession: (sessionId = 'default-eu-ops') =>
+  clearCopilotSession: (sessionId = 'default-us-ops') =>
     request(`/api/copilot/session/${encodeURIComponent(sessionId)}`, {
       method: 'DELETE',
     }),
   ingestCopilotKnowledge: () =>
     request('/api/copilot/ingest', { method: 'POST' }),
-  askCopilot: (question, history = [], sessionId = 'default-eu-ops') =>
+  askCopilot: (question, history = [], sessionId = 'default-us-ops') =>
     request('/api/copilot/chat', {
       method: 'POST',
       body: JSON.stringify({ question, history, sessionId }),

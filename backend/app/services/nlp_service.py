@@ -1,4 +1,4 @@
-"""spaCy NLP service for European supply chain query parsing & exception entity extraction."""
+"""spaCy NLP service for US retail & e-commerce supply chain query parsing & incident tagging."""
 
 from functools import lru_cache
 import re
@@ -10,54 +10,67 @@ SUPPLY_CHAIN_PATTERNS = [
     {"label": "SHIPMENT_ID", "pattern": [{"TEXT": {"REGEX": r"^SHP-\d{3,5}$"}}]},
     {"label": "SKU_ID", "pattern": [{"TEXT": {"REGEX": r"^SKU-\d{3,5}$"}}]},
     {"label": "EXCEPTION_ID", "pattern": [{"TEXT": {"REGEX": r"^EXC-\d{3,5}$"}}]},
-    # European Hubs, Ports & Alpine Corridors
-    {"label": "EU_HUB", "pattern": "Rotterdam"},
-    {"label": "EU_HUB", "pattern": "Maasvlakte"},
-    {"label": "EU_HUB", "pattern": "Antwerp"},
-    {"label": "EU_HUB", "pattern": "Antwerp-Bruges"},
-    {"label": "EU_HUB", "pattern": "Hamburg"},
-    {"label": "EU_HUB", "pattern": "Frankfurt"},
-    {"label": "EU_HUB", "pattern": "Lyon"},
-    {"label": "EU_HUB", "pattern": "Milan"},
-    {"label": "EU_HUB", "pattern": "Madrid"},
-    {"label": "EU_HUB", "pattern": "Gdańsk"},
-    {"label": "EU_HUB", "pattern": "Gdansk"},
-    {"label": "EU_HUB", "pattern": "Basel"},
-    {"label": "EU_HUB", "pattern": "Innsbruck"},
-    {"label": "EU_HUB", "pattern": "Munich"},
-    {"label": "CORRIDOR", "pattern": "Brenner Pass"},
-    {"label": "CORRIDOR", "pattern": "Gotthard"},
-    {"label": "CORRIDOR", "pattern": "North Sea"},
-    {"label": "CORRIDOR", "pattern": "TEN-T"},
-    # Cargo Types
+    # US Fulfillment Hubs & Major Cities
+    {"label": "US_HUB", "pattern": "Los Angeles"},
+    {"label": "US_HUB", "pattern": "LA"},
+    {"label": "US_HUB", "pattern": "Seattle"},
+    {"label": "US_HUB", "pattern": "Denver"},
+    {"label": "US_HUB", "pattern": "Dallas"},
+    {"label": "US_HUB", "pattern": "Chicago"},
+    {"label": "US_HUB", "pattern": "Atlanta"},
+    {"label": "US_HUB", "pattern": "New York"},
+    {"label": "US_HUB", "pattern": "NYC"},
+    {"label": "US_HUB", "pattern": "Newark"},
+    {"label": "US_HUB", "pattern": "Miami"},
+    {"label": "US_HUB", "pattern": "Phoenix"},
+    {"label": "US_HUB", "pattern": "Charlotte"},
+    {"label": "US_HUB", "pattern": "Richmond"},
+    {"label": "US_HUB", "pattern": "Omaha"},
+    # US Highways & Corridors
+    {"label": "CORRIDOR", "pattern": "I-80"},
+    {"label": "CORRIDOR", "pattern": "I-95"},
+    {"label": "CORRIDOR", "pattern": "I-10"},
+    {"label": "CORRIDOR", "pattern": "I-40"},
+    {"label": "CORRIDOR", "pattern": "I-70"},
+    {"label": "CORRIDOR", "pattern": "I-20"},
+    {"label": "CORRIDOR", "pattern": "I-5"},
+    {"label": "CORRIDOR", "pattern": "BNSF"},
+    # Retail / E-Commerce Cargo Types
     {"label": "CARGO", "pattern": [{"LOWER": "cold"}, {"LOWER": "-"}, {"LOWER": "chain"}]},
     {"label": "CARGO", "pattern": [{"LOWER": "cold"}, {"LOWER": "chain"}]},
     {"label": "CARGO", "pattern": [{"LOWER": "cold-chain"}]},
-    {"label": "CARGO", "pattern": [{"LOWER": "biologics"}]},
-    {"label": "CARGO", "pattern": [{"LOWER": "pharma"}]},
-    {"label": "CARGO", "pattern": [{"LOWER": "inverters"}]},
-    {"label": "CARGO", "pattern": [{"LOWER": "ev"}, {"LOWER": "inverters"}]},
-    {"label": "CARGO", "pattern": [{"LOWER": "bearings"}]},
+    {"label": "CARGO", "pattern": [{"LOWER": "jackets"}]},
+    {"label": "CARGO", "pattern": [{"LOWER": "winter"}, {"LOWER": "jackets"}]},
+    {"label": "CARGO", "pattern": [{"LOWER": "headphones"}]},
+    {"label": "CARGO", "pattern": [{"LOWER": "shoes"}]},
+    {"label": "CARGO", "pattern": [{"LOWER": "running"}, {"LOWER": "shoes"}]},
+    {"label": "CARGO", "pattern": [{"LOWER": "skincare"}]},
+    {"label": "CARGO", "pattern": [{"LOWER": "laptops"}]},
+    {"label": "CARGO", "pattern": [{"LOWER": "coffee"}, {"LOWER": "makers"}]},
     {"label": "CARGO", "pattern": [{"LOWER": "electronics"}]},
-    # EU Regulations & Systems
-    {"label": "REGULATION", "pattern": [{"LOWER": "eu"}, {"LOWER": "gdp"}]},
-    {"label": "REGULATION", "pattern": [{"LOWER": "eu-gdp"}]},
-    {"label": "REGULATION", "pattern": [{"LOWER": "eu"}, {"LOWER": "ics2"}]},
-    {"label": "REGULATION", "pattern": [{"LOWER": "ics2"}]},
-    {"label": "REGULATION", "pattern": [{"LOWER": "tachograph"}]},
-    {"label": "REGULATION", "pattern": [{"LOWER": "e-cmr"}]},
-    # Carriers
+    {"label": "CARGO", "pattern": [{"LOWER": "apparel"}]},
+    {"label": "CARGO", "pattern": [{"LOWER": "chocolate"}]},
+    {"label": "CARGO", "pattern": [{"LOWER": "juice"}]},
+    {"label": "CARGO", "pattern": [{"LOWER": "chargers"}]},
+    {"label": "CARGO", "pattern": [{"LOWER": "mugs"}]},
+    # Checks / Delays
+    {"label": "CHECK", "pattern": [{"LOWER": "customs"}]},
+    {"label": "CHECK", "pattern": [{"LOWER": "roadwork"}]},
+    {"label": "CHECK", "pattern": [{"LOWER": "backlog"}]},
+    {"label": "CHECK", "pattern": [{"LOWER": "driver"}, {"LOWER": "rest"}]},
+    # US Carriers
+    {"label": "CARRIER", "pattern": "UPS"},
+    {"label": "CARRIER", "pattern": "FedEx"},
     {"label": "CARRIER", "pattern": "Maersk"},
-    {"label": "CARRIER", "pattern": "DHL"},
-    {"label": "CARRIER", "pattern": "DB Cargo"},
-    {"label": "CARRIER", "pattern": "DB Schenker"},
-    {"label": "CARRIER", "pattern": "Lufthansa Cargo"},
-    {"label": "CARRIER", "pattern": "Geodis"},
-    {"label": "CARRIER", "pattern": "Kuehne+Nagel"},
+    {"label": "CARRIER", "pattern": "J.B. Hunt"},
+    {"label": "CARRIER", "pattern": "XPO"},
+    {"label": "CARRIER", "pattern": "Ryder"},
+    {"label": "CARRIER", "pattern": "Schneider"},
+    {"label": "CARRIER", "pattern": "Delta Cargo"},
 ]
 
-DELAY_LEMMAS = {"delay", "late", "risk", "risky", "slip", "backlog", "queue", "hold", "ban", "snow", "fog", "gale"}
-INVENTORY_LEMMAS = {"stockout", "stock", "inventory", "shortage", "reorder", "sku", "supply", "warehouse", "buffer"}
+DELAY_LEMMAS = {"delay", "late", "risk", "risky", "slip", "backlog", "queue", "hold", "snow", "rain", "fog", "traffic", "roadwork", "storm"}
+INVENTORY_LEMMAS = {"stockout", "stock", "inventory", "shortage", "reorder", "sku", "supply", "warehouse", "low", "buffer"}
 EXCEPTION_LEMMAS = {"exception", "alert", "escalate", "incident", "disruption", "critical"}
 
 
@@ -91,12 +104,10 @@ def get_nlp_metadata() -> dict[str, Any]:
 
 def _normalize_hub(text: str) -> str:
     low = text.lower()
-    if low == "gdansk":
-        return "Gdańsk"
-    if low == "maasvlakte":
-        return "Rotterdam"
-    if low == "antwerp-bruges":
-        return "Antwerp"
+    if low == "la":
+        return "Los Angeles"
+    if low in ("nyc", "newark"):
+        return "New York"
     return text
 
 
@@ -139,15 +150,17 @@ def parse_search_query(query: str) -> dict[str, Any]:
         elif ent.label_ == "EXCEPTION_ID":
             has_exc_entity = True
             add_badge(f"Exception: {ent.text}")
-        elif ent.label_ == "EU_HUB":
+        elif ent.label_ == "US_HUB":
             add_badge(f"Hub: {_normalize_hub(ent.text)}")
         elif ent.label_ == "CORRIDOR":
-            add_badge(f"Corridor: {ent.text}")
+            add_badge(f"Highway: {ent.text}")
         elif ent.label_ == "CARGO":
-            label = "Cold-Chain" if "cold" in ent.text.lower() or "biologic" in ent.text.lower() else ent.text.title()
+            label = "Cold-Chain" if "cold" in ent.text.lower() else ent.text.title()
             add_badge(f"Cargo: {label}")
-        elif ent.label_ == "REGULATION":
-            add_badge(f"Compliance: {ent.text.upper()}")
+        elif ent.label_ == "CHECK":
+            add_badge(f"Issue: {ent.text.title()}")
+        elif ent.label_ == "CARRIER":
+            add_badge(f"Carrier: {ent.text}")
         elif ent.label_ == "GPE":
             add_badge(f"Hub: {ent.text}")
 
@@ -195,7 +208,7 @@ def parse_search_query(query: str) -> dict[str, Any]:
 
 
 def extract_exception_entities(text: str) -> dict[str, Any]:
-    """Extract structured European supply-chain badges & severity from incident text."""
+    """Extract structured US retail supply-chain badges & severity from incident text."""
     nlp, model_name = _load_nlp()
     doc = nlp(text)
 
@@ -208,22 +221,20 @@ def extract_exception_entities(text: str) -> dict[str, Any]:
             tags.append(tag)
 
     for ent in doc.ents:
-        if ent.label_ == "EU_HUB":
+        if ent.label_ == "US_HUB":
             hub_name = _normalize_hub(ent.text)
-            prefix = "Port" if hub_name in ("Rotterdam", "Antwerp", "Hamburg", "Gdańsk") else "Hub"
-            add_tag(f"{prefix}: {hub_name}")
+            add_tag(f"Hub: {hub_name}")
         elif ent.label_ == "CORRIDOR":
-            add_tag(f"Corridor: {ent.text}")
+            add_tag(f"Highway: {ent.text}")
         elif ent.label_ == "CARGO":
             add_tag(f"Cargo: {ent.text.title()}")
-        elif ent.label_ == "REGULATION":
-            add_tag(f"Compliance: {ent.text.upper()}")
+        elif ent.label_ == "CHECK":
+            add_tag(f"Issue: {ent.text.title()}")
         elif ent.label_ == "CARRIER":
             add_tag(f"Carrier: {ent.text}")
         elif ent.label_ in ("SHIPMENT_ID", "SKU_ID"):
             add_tag(ent.text)
 
-    # Extract temperature & duration patterns
     temp_match = re.search(r"(-?\d+(?:\.\d+)?\s*°\s*[CF])", text)
     if temp_match:
         add_tag(f"Temp: {temp_match.group(1).replace(' ', '')}")
@@ -233,13 +244,13 @@ def extract_exception_entities(text: str) -> dict[str, Any]:
         add_tag(f"Impact: {dur_match.group(1)}")
 
     low = text.lower()
-    if any(w in low for w in ("critical", "ban", "exceed", "hold", "stockout", "freeze", "excursion", "backlog")):
+    if any(w in low for w in ("critical", "closed", "exceed", "hold", "stockout", "freeze", "storm", "backlog", "snow")):
         severity = "Critical"
     else:
         severity = "Warning"
 
     return {
-        "entities": tags[:5] if tags else ["Region: Europe", "Status: Flagged"],
+        "entities": tags[:5] if tags else ["Region: US", "Status: Flagged"],
         "severity": severity,
         "modelName": model_name,
     }

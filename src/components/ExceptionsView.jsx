@@ -32,7 +32,7 @@ export default function ExceptionsView({
     shipmentId: 'SHP-4092',
     title: '',
     description: '',
-    chatChannel: '#ops-eu-escalations',
+    chatChannel: '#ops-us-alerts',
   });
 
   const active = exceptions.find((e) => e.id === selectedId) || exceptions[0];
@@ -106,7 +106,7 @@ export default function ExceptionsView({
       shipmentId: 'SHP-4092',
       title: '',
       description: '',
-      chatChannel: '#ops-eu-escalations',
+      chatChannel: '#ops-us-alerts',
     });
     setShowNewForm(false);
   };
@@ -179,7 +179,7 @@ export default function ExceptionsView({
                 onChange={(e) =>
                   setNewForm((f) => ({ ...f, chatChannel: e.target.value }))
                 }
-                placeholder="#ops-eu-escalations"
+                placeholder="#ops-us-alerts"
                 className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
               />
             </div>
@@ -188,7 +188,7 @@ export default function ExceptionsView({
               required
               value={newForm.title}
               onChange={(e) => setNewForm((f) => ({ ...f, title: e.target.value }))}
-              placeholder="e.g., Rotterdam cold-chain customs hold +14h"
+              placeholder="e.g., Los Angeles port backlog +14h on headphones"
               className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
             />
             <textarea
@@ -198,7 +198,7 @@ export default function ExceptionsView({
               onChange={(e) =>
                 setNewForm((f) => ({ ...f, description: e.target.value }))
               }
-              placeholder="Describe the issue (e.g., EU ICS2 hold on biologics at 4.2°C by DHL)..."
+              placeholder="Describe the issue (e.g., Heavy snow on I-80 slowing winter jackets by UPS)..."
               className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
             />
             <div className="flex justify-end gap-2">

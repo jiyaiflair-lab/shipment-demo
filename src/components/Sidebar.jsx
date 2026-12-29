@@ -176,11 +176,11 @@ export default function Sidebar({
         <div className="mt-3 flex items-center justify-between gap-2 px-2 py-1">
           <div className="flex min-w-0 items-center gap-2.5">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-xs font-semibold text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">
-              {user?.initials || 'EU'}
+              {user?.initials || 'US'}
             </div>
             <div className="min-w-0">
               <p className="truncate text-xs font-medium text-slate-900 dark:text-slate-100">
-                {user?.fullName || 'EU Operator'}
+                {user?.fullName || 'US Operator'}
               </p>
               <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
                 {user?.role || 'Supply Planner'}

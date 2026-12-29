@@ -1,16 +1,16 @@
 import React, { useState } from 'react';
 import { X, Plus, Upload, Download, Sparkles, AlertCircle, CheckCircle2 } from 'lucide-react';
 
-const SAMPLE_CSV = `cargo,category,mode,carrier,originId,destId,plannedEta,valueEur,temperature,slaRemainingHrs
-mRNA Vaccine Cryo Pallets,Cold-Chain,Road,DHL Freight EuroCold,DE-FRA,IT-MIL,2026-12-12 14:00,195000,Cold-Chain (2–8°C),28
-Industrial Robotics Servos,Industrial,Road,DB Schenker EU,NL-RTM,PL-GDN,2026-12-13 09:30,112000,Ambient (15–25°C),48
-EV Battery Management Units,Electronics,Air,Lufthansa Cargo,FR-LYS,ES-MAD,2026-12-11 18:00,164000,Ambient (15–25°C),24
-Offshore Turbine Gearbox Parts,Industrial,Ocean,Maersk Europe Feeder,DE-HAM,BE-ANR,2026-12-13 11:00,220000,Ambient (15–25°C),42
-Oncology Vial Cartons,Pharma,Road,Kuehne+Nagel Pharma,IT-MIL,DE-FRA,2026-12-12 08:30,178000,Cold-Chain (2–8°C),20`;
+const SAMPLE_CSV = `cargo,category,mode,carrier,originId,destId,plannedEta,valueUsd,sku,quantity,temperature,slaRemainingHrs
+Denim Jackets & Hoodies,Apparel,Road,UPS Freight,US-DEN,US-CHI,2026-12-31 14:00,115000,SKU-118,220,Room Temp (18°C),28
+Bluetooth Speakers,Electronics,Road,FedEx Freight,US-LAX,US-DAL,2027-01-01 09:30,92000,SKU-402,180,Room Temp (20°C),48
+Running Sneakers Batch,Footwear,Air,FedEx Express,US-DAL,US-NYC,2026-12-30 18:00,144000,SKU-709,300,Room Temp (18°C),24
+Outdoor Camping Gear,Home & Kitchen,Ocean,Maersk US Coastal,US-LAX,US-SEA,2027-01-02 11:00,180000,SKU-118,260,Room Temp (18°C),42
+Fresh Meal Kits,Cold-Chain,Road,Ryder Cold,US-SEA,US-LAX,2026-12-31 08:30,68000,,120,Chilled (2–8°C),20`;
 
-const CATEGORIES = ['Cold-Chain', 'Electronics', 'Automotive', 'Pharma', 'Industrial'];
+const CATEGORIES = ['Apparel', 'Footwear', 'Electronics', 'Home & Kitchen', 'Beauty', 'Cold-Chain'];
 const MODES = ['Road', 'Ocean', 'Air'];
-const TEMPERATURES = ['Ambient (15–25°C)', 'Cold-Chain (2–8°C)', 'Frozen (-18°C)'];
+const TEMPERATURES = ['Room Temp (18°C)', 'Cool Pack (16°C)', 'Chilled (2–8°C)', 'Frozen (-18°C)'];
 
 function defaultPlannedEtaInput() {
   const d = new Date(Date.now() + 48 * 3600 * 1000);
@@ -22,17 +22,20 @@ export function NewShipmentModal({
   open,
   onClose,
   hubs = [],
+  inventory = [],
   backendConnected,
   onCreate,
 }) {
   const [cargo, setCargo] = useState('');
-  const [category, setCategory] = useState('Cold-Chain');
+  const [category, setCategory] = useState('Apparel');
   const [mode, setMode] = useState('Road');
-  const [carrier, setCarrier] = useState('DHL Freight EuroCold');
-  const [originId, setOriginId] = useState('DE-FRA');
-  const [destId, setDestId] = useState('IT-MIL');
-  const [temperature, setTemperature] = useState('Cold-Chain (2–8°C)');
-  const [valueEur, setValueEur] = useState('120000');
+  const [carrier, setCarrier] = useState('UPS Freight');
+  const [originId, setOriginId] = useState('US-DEN');
+  const [destId, setDestId] = useState('US-CHI');
+  const [temperature, setTemperature] = useState('Room Temp (18°C)');
+  const [valueEur, setValueEur] = useState('95000');
+  const [sku, setSku] = useState('');
+  const [quantity, setQuantity] = useState('');
   const [plannedEta, setPlannedEta] = useState(defaultPlannedEtaInput);
   const [slaRemainingHrs, setSlaRemainingHrs] = useState('36');
   const [submitting, setSubmitting] = useState(false);
@@ -67,6 +70,8 @@ export function NewShipmentModal({
         destId,
         plannedEta,
         valueEur: Number(valueEur) || 50000,
+        sku: sku || null,
+        quantity: sku && Number(quantity) > 0 ? Number(quantity) : null,
         temperature,
         slaRemainingHrs: Number(slaRemainingHrs) || 36,
       });
@@ -89,7 +94,7 @@ export function NewShipmentModal({
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
           <div>
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              Create European Shipment
+              Create US Retail Shipment
             </h3>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
               Automatically pulls OpenWeather telemetry &amp; runs XGBoost risk scoring
@@ -117,7 +122,7 @@ export function NewShipmentModal({
               type="text"
               value={cargo}
               onChange={(e) => setCargo(e.target.value)}
-              placeholder="e.g. Oncology Biologics Batch EU-92"
+              placeholder="e.g. Winter Coats Holiday Restock"
               className={inputCls}
               required
             />
@@ -125,7 +130,7 @@ export function NewShipmentModal({
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className={labelCls}>Origin European Hub</label>
+              <label className={labelCls}>Origin Hub</label>
               <select
                 value={originId}
                 onChange={(e) => setOriginId(e.target.value)}
@@ -139,7 +144,7 @@ export function NewShipmentModal({
               </select>
             </div>
             <div>
-              <label className={labelCls}>Destination European Hub</label>
+              <label className={labelCls}>Destination Hub</label>
               <select
                 value={destId}
                 onChange={(e) => setDestId(e.target.value)}
@@ -206,7 +211,7 @@ export function NewShipmentModal({
                 type="text"
                 value={carrier}
                 onChange={(e) => setCarrier(e.target.value)}
-                placeholder="e.g. DHL Freight EuroCold"
+                placeholder="e.g. UPS Freight"
                 className={inputCls}
                 required
               />
@@ -225,7 +230,7 @@ export function NewShipmentModal({
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className={labelCls}>Cargo Value (€ EUR)</label>
+              <label className={labelCls}>Cargo Value ($ USD)</label>
               <input
                 type="number"
                 min={100}
@@ -245,6 +250,36 @@ export function NewShipmentModal({
                 onChange={(e) => setSlaRemainingHrs(e.target.value)}
                 className={inputCls}
                 required
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className={labelCls}>Linked Inventory SKU (Optional)</label>
+              <select
+                value={sku}
+                onChange={(e) => setSku(e.target.value)}
+                className={inputCls}
+              >
+                <option value="">None (unlinked shipment)</option>
+                {inventory.map((i) => (
+                  <option key={i.sku} value={i.sku}>
+                    {i.sku} — {i.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className={labelCls}>Units / Quantity</label>
+              <input
+                type="number"
+                min={1}
+                disabled={!sku}
+                value={quantity}
+                onChange={(e) => setQuantity(e.target.value)}
+                placeholder={sku ? 'e.g. 200' : 'Select a SKU first'}
+                className={`${inputCls} disabled:opacity-50`}
               />
             </div>
           </div>
@@ -286,7 +321,7 @@ export function ImportCsvModal({ open, onClose, backendConnected, onImport }) {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'european_shipments_sample.csv';
+    link.download = 'us_retail_shipments_sample.csv';
     link.click();
     URL.revokeObjectURL(url);
   };
@@ -338,7 +373,7 @@ export function ImportCsvModal({ open, onClose, backendConnected, onImport }) {
               Bulk Import Shipments (CSV)
             </h3>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Each row is validated, weather-checked, ML risk-scored, and plotted on the EU map
+              Each row is validated, weather-checked, ML risk-scored, and plotted on the US map
             </p>
           </div>
           <button
@@ -403,7 +438,7 @@ export function ImportCsvModal({ open, onClose, backendConnected, onImport }) {
 
           <div className="rounded-lg bg-slate-50 px-3 py-2 text-[11px] text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
             <span className="font-semibold text-slate-700 dark:text-slate-200">Valid Hub IDs:</span>{' '}
-            <span className="font-mono">NL-RTM, BE-ANR, DE-HAM, DE-FRA, FR-LYS, IT-MIL, ES-MAD, PL-GDN</span>
+            <span className="font-mono">US-LAX, US-SEA, US-DEN, US-DAL, US-CHI, US-ATL, US-NYC, US-MIA</span>
           </div>
 
           <div>
@@ -417,6 +452,36 @@ export function ImportCsvModal({ open, onClose, backendConnected, onImport }) {
               placeholder="Paste CSV rows or upload a .csv file above..."
               className="w-full rounded-lg border border-slate-200 bg-white p-2.5 font-mono text-[11px] text-slate-800 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
             />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className={labelCls}>Linked Inventory SKU (Optional)</label>
+              <select
+                value={sku}
+                onChange={(e) => setSku(e.target.value)}
+                className={inputCls}
+              >
+                <option value="">None (unlinked shipment)</option>
+                {inventory.map((i) => (
+                  <option key={i.sku} value={i.sku}>
+                    {i.sku} — {i.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className={labelCls}>Units / Quantity</label>
+              <input
+                type="number"
+                min={1}
+                disabled={!sku}
+                value={quantity}
+                onChange={(e) => setQuantity(e.target.value)}
+                placeholder={sku ? 'e.g. 200' : 'Select a SKU first'}
+                className={`${inputCls} disabled:opacity-50`}
+              />
+            </div>
           </div>
 
           <div className="flex items-center justify-end gap-2 border-t border-slate-100 pt-3.5 dark:border-slate-800">

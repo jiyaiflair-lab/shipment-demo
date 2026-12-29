@@ -1,4 +1,4 @@
-"""Train an XGBoost delay-risk classifier on European logistics corridor data."""
+"""Train an XGBoost delay-risk classifier on US retail freight corridor data."""
 
 from pathlib import Path
 import joblib
@@ -21,40 +21,40 @@ FEATURE_NAMES = [
 ]
 
 FEATURE_LABELS = {
-    "hub_dwell_hrs": "Origin / Hub Dwell Time",
-    "weather_severity": "Corridor Weather & Alpine Severity",
-    "carrier_delay_rate": "Carrier 30d Historical Delay Rate",
-    "customs_hold": "EU ICS2 / Border Verification Hold",
-    "mode_risk": "Transport Mode Bottleneck Sensitivity",
-    "cold_chain_flag": "EU GDP Cold-Chain Holdover Sensitivity",
-    "distance_km": "Corridor Distance Exposure",
-    "border_crossings": "Cross-Border / Alpine Checkpoints",
+    "hub_dwell_hrs": "Origin Hub Wait Time",
+    "weather_severity": "Weather & Highway Severity",
+    "carrier_delay_rate": "Carrier 30d Late Rate",
+    "customs_hold": "Port / Paperwork Hold",
+    "mode_risk": "Shipping Mode Delay Sensitivity",
+    "cold_chain_flag": "Chilled Cargo Sensitivity",
+    "distance_km": "Route Distance Exposure",
+    "border_crossings": "Major Transfer / Checkpoint Stops",
 }
 
 
-def generate_european_corridor_dataset(n_samples: int = 2000, seed: int = 42):
-    """Synthesize realistic European freight corridor records for delay-risk training."""
+def generate_us_corridor_dataset(n_samples: int = 2000, seed: int = 42):
+    """Synthesize realistic US retail freight corridor records for delay-risk training."""
     rng = np.random.default_rng(seed)
 
     hub_dwell_hrs = rng.gamma(shape=2.2, scale=4.5, size=n_samples).clip(1.0, 32.0)
     weather_severity = rng.uniform(0.0, 10.0, size=n_samples)
     carrier_delay_rate = rng.uniform(0.03, 0.25, size=n_samples)
     customs_hold = rng.binomial(1, 0.22, size=n_samples)
-    mode_risk = rng.choice([0, 1, 2], size=n_samples, p=[0.18, 0.57, 0.25])  # 0=Air, 1=Road, 2=Ocean
-    cold_chain_flag = rng.binomial(1, 0.32, size=n_samples)
-    distance_km = rng.uniform(280, 1750, size=n_samples)
+    mode_risk = rng.choice([0, 1, 2], size=n_samples, p=[0.20, 0.60, 0.20])  # 0=Air, 1=Road, 2=Ocean
+    cold_chain_flag = rng.binomial(1, 0.28, size=n_samples)
+    distance_km = rng.uniform(450, 3800, size=n_samples)
     border_crossings = rng.integers(0, 4, size=n_samples)
 
-    # Structural log-odds reflecting real EU freight bottlenecks (~35% delayed base rate)
+    # Structural log-odds reflecting US freight delays (~35% delayed base rate)
     logit = (
-        -5.6
+        -5.8
         + 0.175 * hub_dwell_hrs
         + 0.34 * weather_severity
         + 8.5 * carrier_delay_rate
         + 1.85 * customs_hold
         + 0.72 * mode_risk
         + 0.45 * cold_chain_flag
-        + 0.0008 * distance_km
+        + 0.00045 * distance_km
         + 0.45 * border_crossings
         + 0.14 * (cold_chain_flag * weather_severity)
         + rng.normal(0.0, 0.4, size=n_samples)
@@ -79,7 +79,7 @@ def generate_european_corridor_dataset(n_samples: int = 2000, seed: int = 42):
 
 def train_and_save(output_path: Path = ARTIFACT_PATH) -> dict:
     """Train XGBoost classifier, compute validation metrics, and persist artifact."""
-    X, y = generate_european_corridor_dataset()
+    X, y = generate_us_corridor_dataset()
     X_train, X_test, y_train, y_test = train_test_split(
         X, y, test_size=0.2, random_state=42, stratify=y
     )
@@ -103,7 +103,7 @@ def train_and_save(output_path: Path = ARTIFACT_PATH) -> dict:
         "accuracy": round(float(accuracy_score(y_test, y_pred)), 4),
         "train_samples": int(len(X_train)),
         "test_samples": int(len(X_test)),
-        "model_version": "XGBoost-EU-v2.4",
+        "model_version": "XGBoost-US-v3.0",
     }
 
     bundle = {

@@ -1,4 +1,4 @@
-"""OSRM public European highway routing service with in-memory corridor caching."""
+"""OSRM public US highway routing service with in-memory corridor caching."""
 
 from typing import Any, Optional
 
