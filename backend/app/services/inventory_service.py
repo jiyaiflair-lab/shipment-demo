@@ -1,5 +1,6 @@
 """Single source of truth for inventory mutations, inbound rollup, and SKU recalculation."""
 
+import re
 from typing import Any, Optional
 from sqlalchemy.orm import Session
 
@@ -108,3 +109,72 @@ def transfer_stock(
         recalculate_sku(db, to_item, shipments=all_shipments)
 
     return from_item, to_item
+
+
+def next_sku_id(db: Session) -> str:
+    """Generate the next sequential SKU-XXX id above existing records."""
+    existing = [row[0] for row in db.query(InventoryItem.sku).all()]
+    max_num = 915
+    for code in existing:
+        m = re.search(r"(\d+)$", code or "")
+        if m:
+            max_num = max(max_num, int(m.group(1)))
+    return f"SKU-{max_num + 1}"
+
+
+def create_inventory_item(db: Session, data: dict[str, Any]) -> InventoryItem:
+    """Create a new InventoryItem, seed 6 weeks of baseline demand, and run live GBR forecast."""
+    raw_sku = (data.get("sku") or "").strip().upper()
+    sku = raw_sku if raw_sku else next_sku_id(db)
+    if db.query(InventoryItem).filter(InventoryItem.sku == sku).first():
+        raise ValueError(f"SKU '{sku}' already exists")
+
+    daily_burn = max(1, int(data["dailyBurn"]))
+    safety_stock = max(0, int(data["safetyStock"]))
+    reorder_point = (
+        int(data["reorderPoint"])
+        if data.get("reorderPoint") is not None
+        else int(round(safety_stock * 1.35))
+    )
+
+    weekly_base = daily_burn * 7
+    weights = [0.88, 0.92, 0.95, 0.97, 0.99, 1.0]
+    series = [
+        {
+            "week": f"W-{6 - idx}",
+            "actual": max(1, int(round(weekly_base * w))),
+            "forecast": max(1, int(round(weekly_base * w))) if idx == 5 else None,
+            "low": max(1, int(round(weekly_base * w))) if idx == 5 else None,
+            "high": max(1, int(round(weekly_base * w))) if idx == 5 else None,
+        }
+        for idx, w in enumerate(weights)
+    ]
+
+    current_stock = max(0, int(data["currentStock"]))
+    item = InventoryItem(
+        sku=sku,
+        name=data["name"].strip(),
+        warehouse=data["warehouse"].strip(),
+        category=data["category"].strip(),
+        supplier=data["supplier"].strip(),
+        current_stock=current_stock,
+        safety_stock=safety_stock,
+        reorder_point=reorder_point,
+        daily_burn=daily_burn,
+        lead_time_days=max(1, int(data["leadTimeDays"])),
+        unit_cost=max(1, int(data["unitCost"])),
+        recommended_reorder=0,
+        status="Healthy",
+        stockout_in_days=round(current_stock / daily_burn, 1),
+        ai_confidence=90,
+        po_drafted=False,
+        forecast_note="",
+        series=series,
+    )
+
+    all_shipments = db.query(Shipment).all()
+    recalculate_sku(db, item, shipments=all_shipments)
+    db.add(item)
+    db.commit()
+    db.refresh(item)
+    return item

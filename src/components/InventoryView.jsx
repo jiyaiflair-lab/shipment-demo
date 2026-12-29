@@ -1,8 +1,266 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, PackageCheck, RefreshCw, ShoppingCart } from 'lucide-react';
+import { AlertCircle, CheckCircle2, PackageCheck, Plus, RefreshCw, ShoppingCart, X } from 'lucide-react';
 import { api } from '../api/client';
 import PurchaseOrdersPanel from './PurchaseOrdersPanel';
 import { AiBadge, StatusPill, formatCurrency } from './ui';
+
+const CATEGORIES = ['Apparel', 'Footwear', 'Electronics', 'Home & Kitchen', 'Beauty', 'Cold-Chain'];
+
+function AddInventoryModal({ open, onClose, hubs = [], backendConnected, onCreate }) {
+  const defaultWarehouse = hubs[0]?.name || 'Chicago Midwest Hub';
+  const [sku, setSku] = useState('');
+  const [name, setName] = useState('');
+  const [warehouse, setWarehouse] = useState(defaultWarehouse);
+  const [category, setCategory] = useState('Electronics');
+  const [supplier, setSupplier] = useState('');
+  const [currentStock, setCurrentStock] = useState('250');
+  const [safetyStock, setSafetyStock] = useState('150');
+  const [dailyBurn, setDailyBurn] = useState('25');
+  const [leadTimeDays, setLeadTimeDays] = useState('5');
+  const [unitCost, setUnitCost] = useState('45');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (open && hubs.length && !hubs.some((h) => h.name === warehouse)) {
+      setWarehouse(hubs[0].name);
+    }
+  }, [open, hubs, warehouse]);
+
+  if (!open) return null;
+
+  const dosPreview =
+    Number(dailyBurn) > 0
+      ? (Math.max(0, Number(currentStock) || 0) / Number(dailyBurn)).toFixed(1)
+      : '—';
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
+    if (!backendConnected) {
+      setError('Start the FastAPI backend to save new inventory items in PostgreSQL.');
+      return;
+    }
+    if (!name.trim() || !supplier.trim()) {
+      setError('Item name and supplier are required.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await onCreate({
+        sku: sku.trim() || null,
+        name: name.trim(),
+        warehouse,
+        category,
+        supplier: supplier.trim(),
+        currentStock: Math.max(0, Number(currentStock) || 0),
+        safetyStock: Math.max(0, Number(safetyStock) || 0),
+        dailyBurn: Math.max(1, Number(dailyBurn) || 1),
+        leadTimeDays: Math.max(1, Number(leadTimeDays) || 5),
+        unitCost: Math.max(1, Number(unitCost) || 1),
+      });
+      setSku('');
+      setName('');
+      setSupplier('');
+      onClose();
+    } catch (err) {
+      setError(err.message || 'Failed to add inventory item');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const inputCls =
+    'w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100';
+  const labelCls = 'mb-1 block text-[11px] font-medium text-slate-600 dark:text-slate-300';
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm">
+      <div className="w-full max-w-lg rounded-xl border border-slate-200 bg-white shadow-xl dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Add Inventory Item
+            </h3>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Automatically runs Quantile GBR demand forecast &amp; reorder math
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-3.5 p-5">
+          {error && (
+            <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-800/60 dark:bg-rose-950/40 dark:text-rose-300">
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          <div className="grid grid-cols-3 gap-3">
+            <div>
+              <label className={labelCls}>SKU (Optional)</label>
+              <input
+                type="text"
+                value={sku}
+                onChange={(e) => setSku(e.target.value)}
+                placeholder="Auto (SKU-916)"
+                className={`${inputCls} font-mono uppercase`}
+              />
+            </div>
+            <div className="col-span-2">
+              <label className={labelCls}>Product Name</label>
+              <input
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g. Insulated Winter Boots"
+                className={inputCls}
+                required
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className={labelCls}>Warehouse Hub</label>
+              <select
+                value={warehouse}
+                onChange={(e) => setWarehouse(e.target.value)}
+                className={inputCls}
+              >
+                {hubs.map((h) => (
+                  <option key={h.id} value={h.name}>
+                    {h.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className={labelCls}>Category</label>
+              <select
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                className={inputCls}
+              >
+                {CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className={labelCls}>Supplier</label>
+            <input
+              type="text"
+              value={supplier}
+              onChange={(e) => setSupplier(e.target.value)}
+              placeholder="e.g. NorthPeak Footwear Co."
+              className={inputCls}
+              required
+            />
+          </div>
+
+          <div className="grid grid-cols-3 gap-3">
+            <div>
+              <label className={labelCls}>On Hand</label>
+              <input
+                type="number"
+                min={0}
+                value={currentStock}
+                onChange={(e) => setCurrentStock(e.target.value)}
+                className={`${inputCls} font-mono`}
+                required
+              />
+            </div>
+            <div>
+              <label className={labelCls}>Safety Floor</label>
+              <input
+                type="number"
+                min={0}
+                value={safetyStock}
+                onChange={(e) => setSafetyStock(e.target.value)}
+                className={`${inputCls} font-mono`}
+                required
+              />
+            </div>
+            <div>
+              <label className={labelCls}>Daily Burn</label>
+              <input
+                type="number"
+                min={1}
+                value={dailyBurn}
+                onChange={(e) => setDailyBurn(e.target.value)}
+                className={`${inputCls} font-mono`}
+                required
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className={labelCls}>Lead Time (days)</label>
+              <input
+                type="number"
+                min={1}
+                max={120}
+                value={leadTimeDays}
+                onChange={(e) => setLeadTimeDays(e.target.value)}
+                className={`${inputCls} font-mono`}
+                required
+              />
+            </div>
+            <div>
+              <label className={labelCls}>Unit Cost ($ USD)</label>
+              <input
+                type="number"
+                min={1}
+                value={unitCost}
+                onChange={(e) => setUnitCost(e.target.value)}
+                className={`${inputCls} font-mono`}
+                required
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 text-[11px] text-slate-600 dark:bg-slate-800/60 dark:text-slate-300">
+            <span>Estimated Days of Supply on creation:</span>
+            <strong className="font-mono text-slate-900 dark:text-slate-100">
+              {dosPreview} days
+            </strong>
+          </div>
+
+          <div className="flex items-center justify-end gap-2 border-t border-slate-100 pt-3.5 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg border border-slate-200 px-3.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-medium text-white transition hover:bg-indigo-700 disabled:opacity-60"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              {submitting ? 'Adding & Forecasting…' : 'Add & Forecast SKU'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
 
 const SCENARIOS = [
   { label: 'Baseline', multiplier: 1.0 },
@@ -206,17 +464,20 @@ function ForecastChart({ series, safetyStock, darkMode }) {
 
 export default function InventoryView({
   inventory,
+  hubs = [],
   purchaseOrders = [],
   userName,
   searchQuery,
   darkMode,
   backendConnected,
+  onCreateInventory,
   onDraftPo,
   onForecastAll,
   onSendPo,
   onReceivePo,
 }) {
   const [selectedSku, setSelectedSku] = useState(inventory[0]?.sku);
+  const [addOpen, setAddOpen] = useState(false);
   const [multiplier, setMultiplier] = useState(1.0);
   const [simResult, setSimResult] = useState(null);
   const [runningAll, setRunningAll] = useState(false);
@@ -317,7 +578,16 @@ export default function InventoryView({
                 : 'Select a SKU below to inspect its AI demand curve and reorder recommendation'}
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {onCreateInventory && (
+              <button
+                onClick={() => setAddOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-indigo-700"
+              >
+                <Plus className="h-3 w-3" />
+                Add Inventory Item
+              </button>
+            )}
             {backendConnected && onForecastAll && (
               <button
                 onClick={handleForecastAllClick}
@@ -558,6 +828,18 @@ export default function InventoryView({
         userName={userName}
         onSendPo={onSendPo}
         onReceivePo={onReceivePo}
+      />
+
+      <AddInventoryModal
+        open={addOpen}
+        onClose={() => setAddOpen(false)}
+        hubs={hubs}
+        backendConnected={backendConnected}
+        onCreate={async (payload) => {
+          const created = await onCreateInventory(payload);
+          if (created?.sku) setSelectedSku(created.sku);
+          return created;
+        }}
       />
     </div>
   );

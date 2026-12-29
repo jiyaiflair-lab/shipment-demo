@@ -96,6 +96,20 @@ class InventoryOut(BaseModel):
     series: list[dict[str, Any]]
 
 
+class InventoryCreateRequest(BaseModel):
+    sku: Optional[str] = Field(None, max_length=30)
+    name: str = Field(..., min_length=2, max_length=120)
+    warehouse: str = Field(..., min_length=2, max_length=80)
+    category: str = Field("Electronics", min_length=2, max_length=60)
+    supplier: str = Field(..., min_length=2, max_length=120)
+    currentStock: int = Field(..., ge=0, le=1000000)
+    safetyStock: int = Field(..., ge=0, le=1000000)
+    reorderPoint: Optional[int] = Field(None, ge=0, le=1000000)
+    dailyBurn: int = Field(..., ge=1, le=100000)
+    leadTimeDays: int = Field(5, ge=1, le=120)
+    unitCost: int = Field(..., ge=1, le=1000000)
+
+
 class ExceptionOut(BaseModel):
     id: str
     shipmentId: str

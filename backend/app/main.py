@@ -39,6 +39,7 @@ from .schemas import (
     ForecastSimulateOut,
     ForecastSimulateRequest,
     HubOut,
+    InventoryCreateRequest,
     InventoryOut,
     KnowledgeOut,
     LoginRequest,
@@ -84,6 +85,7 @@ from .services.nlp_service import (
 )
 from .services.inventory_service import (
     compute_inbound_summary,
+    create_inventory_item,
     find_hub_for_warehouse,
     receive_stock,
     recalculate_sku,
@@ -505,6 +507,20 @@ def list_inventory(
 ):
     shipments = db.query(Shipment).all()
     return [_serialize_inventory(i, shipments=shipments) for i in db.query(InventoryItem).all()]
+
+
+@app.post("/api/inventory", response_model=InventoryOut)
+def create_inventory(
+    payload: InventoryCreateRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        item = create_inventory_item(db, payload.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    invalidate_rag_cache()
+    return _serialize_inventory(item, shipments=db.query(Shipment).all())
 
 
 @app.get("/api/inventory/model-info", response_model=RiskModelInfoOut)

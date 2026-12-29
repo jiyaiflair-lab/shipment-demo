@@ -263,6 +263,13 @@ export default function App() {
     }
   };
 
+  const handleCreateInventory = async (payload) => {
+    const created = await api.createInventory(payload);
+    setInventory((prev) => [...prev, created]);
+    showToast(`Added ${created.sku} (${created.name}) · ${created.status}`);
+    return created;
+  };
+
   const handleDraftPo = async (skuCode) => {
     const targetItem = inventory.find((i) => i.sku === skuCode);
     setInventory((prev) =>
@@ -494,24 +501,29 @@ export default function App() {
 
   const handleAdvanceShipment = async (shipmentId) => {
     if (backendConnected) {
-      const updated = await api.advanceShipment(shipmentId);
-      setShipments((prev) => prev.map((s) => (s.id === shipmentId ? updated : s)));
-      if (updated.status === 'Delivered' && updated.sku) {
-        const [freshInv, freshPos] = await Promise.all([
-          api.getInventory(),
-          api.getPurchaseOrders(),
-        ]);
-        setInventory(freshInv);
-        setPurchaseOrders(freshPos);
+      try {
+        const updated = await api.advanceShipment(shipmentId);
+        setShipments((prev) => prev.map((s) => (s.id === shipmentId ? updated : s)));
+        if (updated.status === 'Delivered' && updated.sku) {
+          const [freshInv, freshPos] = await Promise.all([
+            api.getInventory(),
+            api.getPurchaseOrders(),
+          ]);
+          setInventory(freshInv);
+          setPurchaseOrders(freshPos);
+        }
+        showToast(
+          updated.status === 'Delivered'
+            ? updated.inventoryApplied
+              ? `${shipmentId} delivered · +${updated.quantity} units added to ${updated.sku}`
+              : `${shipmentId} marked Delivered`
+            : `${shipmentId} advanced to next transit checkpoint`
+        );
+        return updated;
+      } catch (err) {
+        showToast(`Failed to advance ${shipmentId}: ${err.message || 'Server error'}`);
+        return null;
       }
-      showToast(
-        updated.status === 'Delivered'
-          ? updated.inventoryApplied
-            ? `${shipmentId} delivered · +${updated.quantity} units added to ${updated.sku}`
-            : `${shipmentId} marked Delivered`
-          : `${shipmentId} advanced to next transit checkpoint`
-      );
-      return updated;
     }
     setShipments((prev) =>
       prev.map((s) => {
@@ -535,22 +547,27 @@ export default function App() {
 
   const handleDeliverShipment = async (shipmentId) => {
     if (backendConnected) {
-      const updated = await api.deliverShipment(shipmentId);
-      setShipments((prev) => prev.map((s) => (s.id === shipmentId ? updated : s)));
-      if (updated.sku) {
-        const [freshInv, freshPos] = await Promise.all([
-          api.getInventory(),
-          api.getPurchaseOrders(),
-        ]);
-        setInventory(freshInv);
-        setPurchaseOrders(freshPos);
+      try {
+        const updated = await api.deliverShipment(shipmentId);
+        setShipments((prev) => prev.map((s) => (s.id === shipmentId ? updated : s)));
+        if (updated.sku) {
+          const [freshInv, freshPos] = await Promise.all([
+            api.getInventory(),
+            api.getPurchaseOrders(),
+          ]);
+          setInventory(freshInv);
+          setPurchaseOrders(freshPos);
+        }
+        showToast(
+          updated.inventoryApplied && updated.sku
+            ? `${shipmentId} delivered · +${updated.quantity} units added to ${updated.sku}`
+            : `${shipmentId} marked Delivered (receipt signed)`
+        );
+        return updated;
+      } catch (err) {
+        showToast(`Failed to mark ${shipmentId} delivered: ${err.message || 'Server error'}`);
+        return null;
       }
-      showToast(
-        updated.inventoryApplied && updated.sku
-          ? `${shipmentId} delivered · +${updated.quantity} units added to ${updated.sku}`
-          : `${shipmentId} marked Delivered (receipt signed)`
-      );
-      return updated;
     }
     setShipments((prev) =>
       prev.map((s) =>
@@ -709,11 +726,13 @@ export default function App() {
             {activeTab === 'inventory' && (
               <InventoryView
                 inventory={inventory}
+                hubs={hubs}
                 purchaseOrders={purchaseOrders}
                 userName={user?.fullName}
                 searchQuery={searchQuery}
                 darkMode={darkMode}
                 backendConnected={backendConnected}
+                onCreateInventory={handleCreateInventory}
                 onDraftPo={handleDraftPo}
                 onForecastAll={handleForecastAll}
                 onSendPo={handleSendPo}

@@ -102,6 +102,11 @@ export const api = {
   tickTelemetry: () => request('/api/telemetry/tick', { method: 'POST' }),
   resetDemo: () => request('/api/demo/reset', { method: 'POST' }),
   getInventory: () => request('/api/inventory'),
+  createInventory: (payload) =>
+    request('/api/inventory', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   getForecastModelInfo: () => request('/api/inventory/model-info'),
   forecastAllInventory: () =>
     request('/api/inventory/forecast-all', { method: 'POST' }),

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   X,
   Sparkles,
@@ -21,7 +21,18 @@ export default function ShipmentDrawer({
   onAdvanceShipment,
   onDeliverShipment,
 }) {
+  const [busyAction, setBusyAction] = useState(null);
   if (!shipment) return null;
+
+  const runAction = async (type, fn) => {
+    if (!fn || busyAction) return;
+    setBusyAction(type);
+    try {
+      await fn(shipment.id);
+    } finally {
+      setBusyAction(null);
+    }
+  };
 
   return (
     <div className="fixed inset-0 z-[1100] flex justify-end bg-slate-900/35 backdrop-blur-[1px] dark:bg-slate-950/65">
@@ -179,20 +190,24 @@ export default function ShipmentDrawer({
               <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
                 {onAdvanceShipment && (
                   <button
-                    onClick={() => onAdvanceShipment(shipment.id)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                    type="button"
+                    disabled={Boolean(busyAction)}
+                    onClick={() => runAction('advance', onAdvanceShipment)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                   >
                     <FastForward className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-                    Advance Checkpoint
+                    {busyAction === 'advance' ? 'Advancing…' : 'Advance Checkpoint'}
                   </button>
                 )}
                 {onDeliverShipment && (
                   <button
-                    onClick={() => onDeliverShipment(shipment.id)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700 transition hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300 dark:hover:bg-emerald-900/50"
+                    type="button"
+                    disabled={Boolean(busyAction)}
+                    onClick={() => runAction('deliver', onDeliverShipment)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700 transition hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300 dark:hover:bg-emerald-900/50"
                   >
                     <PackageCheck className="h-3.5 w-3.5" />
-                    Mark Delivered
+                    {busyAction === 'deliver' ? 'Marking…' : 'Mark Delivered'}
                   </button>
                 )}
               </div>
