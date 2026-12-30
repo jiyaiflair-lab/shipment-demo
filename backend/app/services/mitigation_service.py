@@ -146,12 +146,11 @@ def generate_mitigations(
     inventory = db.query(InventoryItem).all()
 
     mode = shipment.mode or "Road"
-    distance_km = max(150.0, float(features.get("distance_km") or _haversine_km(shipment.origin_id, shipment.dest_id)))
-    dwell_hrs = float(features.get("hub_dwell_hrs") or (origin_hub.dwell_hrs if origin_hub else 5.0))
-    weather_sev = float(features.get("weather_severity") or 1.5)
-    carrier_late = float(features.get("carrier_delay_rate") or 0.05)
-    customs_hold = float(features.get("customs_hold") or 0.0)
-    borders = float(features.get("border_crossings") or 0.0)
+    distance_km = max(150.0, _haversine_km(shipment.origin_id, shipment.dest_id))
+    scheduled_days = float(features.get("scheduled_days", 2.0))
+    order_hour = float(features.get("order_hour", 14.0))
+    after_noon = float(features.get("after_noon_cutoff", 1.0 if order_hour >= 12.0 else 0.0))
+    region_rate = float(features.get("region_delay_rate", 0.573))
     delay_hrs = float(shipment.delay_hours or 0.0)
     if delay_hrs <= 0.0 and risk_score >= 58:
         delay_hrs = round(max(3.5, (risk_score - 45) * 0.3), 1)
@@ -171,148 +170,99 @@ def generate_mitigations(
 
     candidates: list[dict[str, Any]] = []
 
-    # 1. Expedite customs / paperwork hold
-    if customs_hold >= 0.5:
-        saved = round(min(10.0, max(4.0, delay_hrs * 0.42)), 1)
+    # 1. Move dispatch before the 12:00 PM cutoff (huge DataCo win for Same Day orders)
+    if after_noon >= 0.5:
+        saved = round(max(3.5, delay_hrs * 0.72), 1)
         candidates.append(
             {
-                "id": f"MIT-CUST-{shipment.id}",
-                "type": "customs_clear",
-                "label": f"Expedite import paperwork clearance at {shipment.origin}",
-                "rationale": f"Clears active hold and cuts {shipment.origin} release wait from {dwell_hrs:.1f}h to ~{max(3.0, dwell_hrs * 0.45):.1f}h.",
+                "id": f"MIT-AM-{shipment.id}",
+                "type": "early_cutoff",
+                "label": f"Shift dispatch before 12:00 PM cutoff at {shipment.origin}",
+                "rationale": f"Moves order release from {int(round(order_hour)):02d}:00 to 08:00 AM so it beats the carrier noon cutoff.",
+                "citation": sop_citation or "SLA Guide §5.3",
+                "costUsd": 165,
+                "savedHrs": saved,
+                "etaDelta": f"-{saved} hrs",
+                "newPredictedEta": _format_new_eta(base_eta_dt, saved),
+                "featureOverrides": {
+                    "order_hour": 8.0,
+                    "after_noon_cutoff": 0.0,
+                    **({"scheduled_days": 0.0} if scheduled_days <= 1.5 else {}),
+                },
+            }
+        )
+
+    # 2. Switch to Standard Class (4-day reliable window)
+    if scheduled_days < 4.0:
+        saved = round(max(3.0, delay_hrs * 0.55), 1)
+        cost = 190 if mode == "Road" else 280
+        via_label = f" via {relay_hub.short}" if relay_hub else ""
+        candidates.append(
+            {
+                "id": f"MIT-STD-{shipment.id}",
+                "type": "standard_window",
+                "label": f"Re-slot to Standard 4-day service{via_label}",
+                "rationale": f"Moves off high-late-rate {int(round(scheduled_days))}d tier onto Standard Class (4d window) to stabilize SLA reliability.",
                 "citation": sop_citation or "Port Delay Guide §4.1",
-                "costUsd": 240,
-                "savedHrs": saved,
-                "etaDelta": f"-{saved} hrs",
-                "newPredictedEta": _format_new_eta(base_eta_dt, saved),
-                "featureOverrides": {
-                    "customs_hold": 0.0,
-                    "hub_dwell_hrs": round(max(3.0, dwell_hrs * 0.45), 1),
-                },
-            }
-        )
-
-    # 2. Highway weather bypass (Road only)
-    if mode == "Road" and weather_sev >= 5.0:
-        detour_km = distance_km * 0.12
-        cost = int(round(detour_km * 1.9 + 120))
-        saved = round(max(3.5, delay_hrs * 0.65), 1)
-        via_label = f" via {relay_hub.short} corridor" if relay_hub else ""
-        candidates.append(
-            {
-                "id": f"MIT-BYP-{shipment.id}",
-                "type": "highway_bypass",
-                "label": f"Reroute highway around storm{via_label}",
-                "rationale": f"Lowers weather exposure ({weather_sev:.1f}/10 → 2.2/10) across ~{int(distance_km + detour_km)} km detour.",
-                "citation": sop_citation or "Weather Guide v3.2",
                 "costUsd": cost,
                 "savedHrs": saved,
                 "etaDelta": f"-{saved} hrs",
                 "newPredictedEta": _format_new_eta(base_eta_dt, saved),
                 "featureOverrides": {
-                    "weather_severity": 2.2,
-                    "distance_km": round(distance_km + detour_km, 0),
-                    "hub_dwell_hrs": round(max(3.0, dwell_hrs * 0.6), 1),
+                    "scheduled_days": 4.0,
+                    "order_hour": 9.0,
+                    "after_noon_cutoff": 0.0,
                 },
             }
         )
 
-    # 3. Freight rail mode switch (Road / Ocean)
-    if mode in ("Road", "Ocean") and (dwell_hrs >= 9.0 or weather_sev >= 5.0 or delay_hrs >= 8.0):
-        cost = int(round(distance_km * 0.48 + 260))
-        saved = round(max(4.5, delay_hrs * 0.68), 1)
-        candidates.append(
-            {
-                "id": f"MIT-RAIL-{shipment.id}",
-                "type": "mode_switch_rail",
-                "label": f"Switch to fast freight rail ({shipment.origin} → {shipment.destination})",
-                "rationale": f"Bypasses {'port queue' if mode == 'Ocean' else 'highway delay'} and cuts hub wait to ~5.0h.",
-                "citation": sop_citation or ("Port Delay Guide §4.1" if mode == "Ocean" else "Weather Guide v3.2"),
-                "costUsd": cost,
-                "savedHrs": saved,
-                "etaDelta": f"-{saved} hrs",
-                "newPredictedEta": _format_new_eta(base_eta_dt, saved),
-                "featureOverrides": {
-                    "mode_risk": 1.0,
-                    "hub_dwell_hrs": round(min(dwell_hrs, 5.0), 1),
-                    "weather_severity": round(min(weather_sev, 2.5), 1),
-                    "customs_hold": 0.0,
-                    "border_crossings": max(0.0, borders - 1.0),
-                },
-            }
-        )
-
-    # 4. Air cargo split (urgent 40% batch)
+    # 3. Same Day AM air/express upgrade
     if mode in ("Road", "Ocean") and (risk_score >= 62 or delay_hrs >= 8.0):
-        cost = int(round(distance_km * 0.95 + 620))
-        saved = round(max(6.0, delay_hrs * 0.88), 1)
+        cost = int(round(distance_km * 0.72 + 420))
+        saved = round(max(5.5, delay_hrs * 0.85), 1)
         candidates.append(
             {
                 "id": f"MIT-AIR-{shipment.id}",
                 "type": "mode_switch_air",
-                "label": f"Fly urgent 40% batch via Air Cargo ({shipment.origin} → {shipment.destination})",
-                "rationale": f"Eliminates surface weather & hub bottlenecks for top-priority orders ({int(distance_km)} km flight).",
+                "label": f"Expedite urgent 40% batch via Same-Day AM Express ({shipment.origin} → {shipment.destination})",
+                "rationale": f"Dispatches before noon on Same-Day Express tier to protect priority retail orders ({int(distance_km)} km).",
                 "citation": sop_citation or "SLA Guide §5.3",
                 "costUsd": cost,
                 "savedHrs": saved,
                 "etaDelta": f"-{saved} hrs",
                 "newPredictedEta": _format_new_eta(base_eta_dt, saved),
                 "featureOverrides": {
-                    "mode_risk": 0.0,
-                    "hub_dwell_hrs": round(min(dwell_hrs, 3.0), 1),
-                    "weather_severity": round(min(weather_sev, 2.0), 1),
-                    "customs_hold": 0.0,
-                    "border_crossings": 0.0,
+                    "scheduled_days": 0.0,
+                    "order_hour": 8.0,
+                    "after_noon_cutoff": 0.0,
                 },
             }
         )
 
-    # 5. Driver swap / early relay (Road)
-    if mode == "Road" and (carrier_late >= 0.12 or dwell_hrs >= 7.5 or delay_hrs >= 4.0):
-        relay_name = relay_hub.short if relay_hub else "midpoint"
-        saved = round(max(3.0, delay_hrs * 0.48), 1)
+    # 4. Route through lower-risk regional hub (uses real DataCo region_delay_rate)
+    if region_rate >= 0.573 and relay_hub:
+        saved = round(max(2.5, delay_hrs * 0.42), 1)
         candidates.append(
             {
-                "id": f"MIT-RELAY-{shipment.id}",
+                "id": f"MIT-HUB-{shipment.id}",
                 "type": "driver_relay",
-                "label": f"Early driver swap at {relay_name} relay hub",
-                "rationale": f"Avoids mandatory rest overlap using lower-wait {relay_name} hub and cuts carrier delay risk.",
+                "label": f"Re-route handoff through {relay_hub.short} regional hub",
+                "rationale": f"Shifts handoff away from higher historical late-rate region ({region_rate * 100:.1f}%) and resets dispatch window.",
                 "citation": sop_citation or "Highway Guide I-95",
-                "costUsd": 185,
+                "costUsd": 220,
                 "savedHrs": saved,
                 "etaDelta": f"-{saved} hrs",
                 "newPredictedEta": _format_new_eta(base_eta_dt, saved),
                 "featureOverrides": {
-                    "hub_dwell_hrs": round(max(2.5, dwell_hrs * 0.45), 1),
-                    "carrier_delay_rate": 0.05,
-                    "weather_severity": round(max(1.5, weather_sev * 0.65), 1),
+                    "scheduled_days": 4.0,
+                    "region_delay_rate": 0.533,
+                    "order_hour": 9.0,
+                    "after_noon_cutoff": 0.0,
                 },
             }
         )
 
-    # 6. Air priority slot (Air mode)
-    if mode == "Air" and (dwell_hrs >= 5.5 or weather_sev >= 4.5 or delay_hrs >= 3.0):
-        saved = round(max(3.5, delay_hrs * 0.72), 1)
-        candidates.append(
-            {
-                "id": f"MIT-SLOT-{shipment.id}",
-                "type": "priority_flight",
-                "label": f"Rebook priority night cargo flight ({shipment.origin} → {shipment.destination})",
-                "rationale": "Cuts ramp wait to ~2.5h and avoids daytime weather congestion.",
-                "citation": sop_citation or "SLA Guide §5.3",
-                "costUsd": 540,
-                "savedHrs": saved,
-                "etaDelta": f"-{saved} hrs",
-                "newPredictedEta": _format_new_eta(base_eta_dt, saved),
-                "featureOverrides": {
-                    "hub_dwell_hrs": 2.5,
-                    "weather_severity": round(min(weather_sev, 1.8), 1),
-                    "customs_hold": 0.0,
-                },
-            }
-        )
-
-    # 7. Real cross-DC surplus stock transfer
+    # 5. Real cross-DC surplus stock transfer
     if surplus_dc:
         transfer_km = (
             _haversine_km(surplus_dc["hubId"], shipment.dest_id)
@@ -332,9 +282,9 @@ def generate_mitigations(
                 "etaDelta": "Orders protected",
                 "newPredictedEta": f"Buffer +{surplus_dc['coverDays']} days",
                 "featureOverrides": {
-                    "hub_dwell_hrs": 2.5,
-                    "customs_hold": 0.0,
-                    "weather_severity": 2.0,
+                    "scheduled_days": 0.0,
+                    "order_hour": 8.0,
+                    "after_noon_cutoff": 0.0,
                 },
                 "transferMeta": {
                     "fromSku": surplus_dc["sku"],
@@ -357,7 +307,7 @@ def generate_mitigations(
         new_risk = int(sim_res["riskScore"])
         risk_drop = risk_score - new_risk
 
-        min_drop = 5 if cand["type"] in ("customs_clear", "stock_transfer") else 8
+        min_drop = 5 if cand["type"] in ("early_cutoff", "stock_transfer") else 8
         if risk_drop < min_drop:
             continue
 

@@ -35,20 +35,6 @@ def _haversine_km(origin_id: str, dest_id: str) -> float:
     return round(max(120.0, 2.0 * r * math.atan2(math.sqrt(a), math.sqrt(1.0 - a))), 0)
 
 
-def _estimate_border_crossings(origin_id: str, dest_id: str, mode: str) -> float:
-    if mode == "Air":
-        return 0.0
-    coast_pairs = {
-        ("US-LAX", "US-NYC"), ("US-NYC", "US-LAX"),
-        ("US-SEA", "US-MIA"), ("US-MIA", "US-SEA"),
-        ("US-LAX", "US-MIA"), ("US-MIA", "US-LAX"),
-        ("US-SEA", "US-NYC"), ("US-NYC", "US-SEA"),
-    }
-    if (origin_id, dest_id) in coast_pairs:
-        return 2.0
-    return 1.0
-
-
 def _parse_eta_datetime(raw_eta: str) -> Optional[datetime]:
     val = (raw_eta or "").strip()
     if not val:
@@ -102,16 +88,13 @@ def create_scored_shipment(db: Session, data: dict[str, Any]) -> Shipment:
     mode = data["mode"]
     category = data["category"]
     temperature = data.get("temperature") or "Ambient (15–25°C)"
-    is_cold = category == "Cold-Chain" or "2–8" in temperature or "cold" in temperature.lower() or "-" in temperature
 
     weather_signal = "Clear US highway telemetry"
-    weather_override: Optional[float] = None
     if openweather_configured():
         try:
             live = fetch_hub_weather(dest_hub.id) or fetch_hub_weather(origin_hub.id)
             if live:
                 weather_signal = live["signalText"]
-                weather_override = float(live["severity"])
         except Exception:
             weather_signal = "OpenWeather fallback · Standard US corridor"
 
@@ -120,7 +103,6 @@ def create_scored_shipment(db: Session, data: dict[str, Any]) -> Shipment:
         osrm = get_road_route(origin_hub.id, dest_hub.id)
         if osrm and osrm.get("distanceKm"):
             distance_km = float(osrm["distanceKm"])
-    border_crossings = _estimate_border_crossings(origin_hub.id, dest_hub.id, mode)
 
     # Create transient object for feature extraction
     shipment_id = next_shipment_id(db)
@@ -158,11 +140,7 @@ def create_scored_shipment(db: Session, data: dict[str, Any]) -> Shipment:
         milestones=[],
     )
 
-    feats = extract_features(draft, origin_hub=origin_hub, weather_override=weather_override)
-    feats["distance_km"] = distance_km
-    feats["border_crossings"] = border_crossings
-    if is_cold:
-        feats["cold_chain_flag"] = 1.0
+    feats = extract_features(draft, origin_hub=origin_hub)
 
     scored = score_features(feats)
     risk_score = scored["riskScore"]
