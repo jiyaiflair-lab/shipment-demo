@@ -20,6 +20,7 @@ import ShipmentsView from './components/ShipmentsView';
 import ShipmentDrawer from './components/ShipmentDrawer';
 import RiskDetectionView from './components/RiskDetectionView';
 import InventoryView from './components/InventoryView';
+import ProcurementView from './components/ProcurementView';
 import ExceptionsView from './components/ExceptionsView';
 import CopilotDrawer from './components/CopilotDrawer';
 
@@ -38,7 +39,11 @@ const VIEW_META = {
   },
   inventory: {
     title: 'Inventory & Demand Forecasting',
-    subtitle: 'US warehouse stock health, demand forecasts, and smart reorder approvals',
+    subtitle: 'US warehouse stock health and probabilistic demand forecasts',
+  },
+  procurement: {
+    title: 'Procurement & Invoices',
+    subtitle: 'Multi-line Purchase Orders, partial receiving, AP supplier bills, payments & PDFs',
   },
   exceptions: {
     title: 'Exception Management',
@@ -76,6 +81,7 @@ export default function App() {
   const [shipments, setShipments] = useState(INITIAL_SHIPMENTS);
   const [inventory, setInventory] = useState(INITIAL_INVENTORY);
   const [purchaseOrders, setPurchaseOrders] = useState([]);
+  const [invoices, setInvoices] = useState([]);
   const [exceptions, setExceptions] = useState(INITIAL_EXCEPTIONS);
   const [backendConnected, setBackendConnected] = useState(false);
 
@@ -86,19 +92,21 @@ export default function App() {
   const [toast, setToast] = useState(null);
 
   const loadOperationalData = async () => {
-    const [hubData, shipmentData, inventoryData, exceptionData, poData] =
+    const [hubData, shipmentData, inventoryData, exceptionData, poData, invData] =
       await Promise.all([
         api.getHubs(),
         api.getShipments(),
         api.getInventory(),
         api.getExceptions(),
         api.getPurchaseOrders().catch(() => []),
+        api.getInvoices().catch(() => []),
       ]);
     setHubs(hubData);
     setShipments(shipmentData);
     setInventory(inventoryData);
     setExceptions(exceptionData);
     setPurchaseOrders(Array.isArray(poData) ? poData : []);
+    setInvoices(Array.isArray(invData) ? invData : []);
     setBackendConnected(true);
   };
 
@@ -186,6 +194,8 @@ export default function App() {
       setInventory(res.inventory);
       setExceptions(res.exceptions);
       setPurchaseOrders(res.purchaseOrders || []);
+      const freshInvoices = await api.getInvoices().catch(() => []);
+      setInvoices(Array.isArray(freshInvoices) ? freshInvoices : []);
       setSelectedShipmentId(null);
       showToast(`Demo dataset reset (${res.shipments.length} shipments, ${res.inventory.length} SKUs)`);
     } catch {
@@ -334,17 +344,15 @@ export default function App() {
     return null;
   };
 
-  const handleReceivePo = async (poId) => {
+  const handleReceivePo = async (poId, lines = null) => {
     if (backendConnected) {
-      const res = await api.receivePurchaseOrder(poId);
+      const res = await api.receivePurchaseOrder(poId, lines);
       setPurchaseOrders((prev) =>
         prev.map((p) => (p.id === poId ? res.po : p))
       );
-      if (res.inventoryItem) {
-        setInventory((prev) =>
-          prev.map((i) => (i.sku === res.inventoryItem.sku ? res.inventoryItem : i))
-        );
-      }
+      // Reload inventory in case multi-line PO updated several SKUs
+      const invRows = await api.getInventory().catch(() => null);
+      if (Array.isArray(invRows)) setInventory(invRows);
       if (res.shipment) {
         setShipments((prev) =>
           prev.map((s) => (s.id === res.shipment.id ? res.shipment : s))
@@ -375,6 +383,91 @@ export default function App() {
     }
     showToast('Stock received & replenished (offline demo mode)');
     return null;
+  };
+
+  const handleCreatePo = async (payload) => {
+    const created = await api.createPurchaseOrder(payload);
+    setPurchaseOrders((prev) => [created, ...prev]);
+    showToast(`Created ${created.poNumber} ($${created.totalEur.toLocaleString()})`);
+    return created;
+  };
+
+  const handleUpdatePo = async (poId, payload) => {
+    const updated = await api.updatePurchaseOrder(poId, payload);
+    setPurchaseOrders((prev) => prev.map((p) => (p.id === poId ? updated : p)));
+    showToast(`Updated ${updated.poNumber}`);
+    return updated;
+  };
+
+  const handleCancelPo = async (poId) => {
+    const updated = await api.cancelPurchaseOrder(poId);
+    setPurchaseOrders((prev) => prev.map((p) => (p.id === poId ? updated : p)));
+    showToast(`Cancelled ${updated.poNumber}`);
+    return updated;
+  };
+
+  const handleDownloadPoPdf = async (po) => {
+    try {
+      await api.downloadPurchaseOrderPdf(po.id, po.poNumber);
+      showToast(`Downloaded ${po.poNumber}.pdf`);
+    } catch (err) {
+      showToast(err.message || 'Failed to generate PO PDF');
+    }
+  };
+
+  const handleCreateInvoice = async (payload) => {
+    const created = await api.createInvoice(payload);
+    setInvoices((prev) => [created, ...prev]);
+    if (created.poId) {
+      api.getPurchaseOrders().then((pos) => Array.isArray(pos) && setPurchaseOrders(pos)).catch(() => {});
+    }
+    showToast(`Created ${created.invoiceNumber}`);
+    return created;
+  };
+
+  const handleCreateInvoiceFromPo = async (poId) => {
+    const created = await api.createInvoiceFromPo(poId);
+    setInvoices((prev) => [created, ...prev]);
+    api.getPurchaseOrders().then((pos) => Array.isArray(pos) && setPurchaseOrders(pos)).catch(() => {});
+    showToast(`Generated ${created.invoiceNumber} from ${created.poNumber || 'PO'}`);
+    return created;
+  };
+
+  const handleUpdateInvoice = async (invoiceId, payload) => {
+    const updated = await api.updateInvoice(invoiceId, payload);
+    setInvoices((prev) => prev.map((i) => (i.id === invoiceId ? updated : i)));
+    showToast(`Updated ${updated.invoiceNumber}`);
+    return updated;
+  };
+
+  const handleIssueInvoice = async (invoiceId) => {
+    const updated = await api.issueInvoice(invoiceId);
+    setInvoices((prev) => prev.map((i) => (i.id === invoiceId ? updated : i)));
+    showToast(`${updated.invoiceNumber} issued`);
+    return updated;
+  };
+
+  const handleRecordPayment = async (invoiceId, payload) => {
+    const updated = await api.recordInvoicePayment(invoiceId, payload);
+    setInvoices((prev) => prev.map((i) => (i.id === invoiceId ? updated : i)));
+    showToast(`Payment recorded on ${updated.invoiceNumber} (${updated.status})`);
+    return updated;
+  };
+
+  const handleVoidInvoice = async (invoiceId) => {
+    const updated = await api.voidInvoice(invoiceId);
+    setInvoices((prev) => prev.map((i) => (i.id === invoiceId ? updated : i)));
+    showToast(`${updated.invoiceNumber} voided`);
+    return updated;
+  };
+
+  const handleDownloadInvoicePdf = async (inv) => {
+    try {
+      await api.downloadInvoicePdf(inv.id, inv.invoiceNumber);
+      showToast(`Downloaded ${inv.invoiceNumber}.pdf`);
+    } catch (err) {
+      showToast(err.message || 'Failed to generate invoice PDF');
+    }
   };
 
   const handleForecastAll = async () => {
@@ -631,6 +724,7 @@ export default function App() {
   const stockoutCount = inventory.filter(
     (i) => i.status === 'Stockout Risk' && !i.poDrafted
   ).length;
+  const overdueInvoiceCount = invoices.filter((i) => i.isOverdue).length;
 
   if (authChecking) {
     return (
@@ -663,6 +757,7 @@ export default function App() {
         atRiskCount={atRiskCount}
         openExceptionCount={openExceptionCount}
         stockoutCount={stockoutCount}
+        overdueInvoiceCount={overdueInvoiceCount}
         backendConnected={backendConnected}
         user={user}
         onLogout={handleLogout}
@@ -727,16 +822,37 @@ export default function App() {
               <InventoryView
                 inventory={inventory}
                 hubs={hubs}
-                purchaseOrders={purchaseOrders}
-                userName={user?.fullName}
                 searchQuery={searchQuery}
                 darkMode={darkMode}
                 backendConnected={backendConnected}
                 onCreateInventory={handleCreateInventory}
-                onDraftPo={handleDraftPo}
                 onForecastAll={handleForecastAll}
+                onOpenProcurement={() => setActiveTab('procurement')}
+              />
+            )}
+
+            {activeTab === 'procurement' && (
+              <ProcurementView
+                purchaseOrders={purchaseOrders}
+                invoices={invoices}
+                inventory={inventory}
+                shipments={shipments}
+                hubs={hubs}
+                searchQuery={searchQuery}
+                backendConnected={backendConnected}
+                onCreatePo={handleCreatePo}
+                onUpdatePo={handleUpdatePo}
+                onCancelPo={handleCancelPo}
                 onSendPo={handleSendPo}
                 onReceivePo={handleReceivePo}
+                onDownloadPoPdf={handleDownloadPoPdf}
+                onCreateInvoice={handleCreateInvoice}
+                onCreateInvoiceFromPo={handleCreateInvoiceFromPo}
+                onUpdateInvoice={handleUpdateInvoice}
+                onIssueInvoice={handleIssueInvoice}
+                onRecordPayment={handleRecordPayment}
+                onVoidInvoice={handleVoidInvoice}
+                onDownloadInvoicePdf={handleDownloadInvoicePdf}
               />
             )}
 

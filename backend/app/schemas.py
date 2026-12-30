@@ -286,6 +286,55 @@ class AuthResponseOut(BaseModel):
     user: UserOut
 
 
+class PurchaseOrderItemIn(BaseModel):
+    sku: str = Field(..., min_length=1, max_length=30)
+    description: Optional[str] = Field(None, max_length=180)
+    orderedQty: int = Field(..., ge=1, le=1000000)
+    unitPrice: float = Field(..., ge=0.01, le=10000000)
+
+
+class PurchaseOrderItemOut(BaseModel):
+    id: int
+    sku: str
+    description: str
+    orderedQty: int
+    receivedQty: int
+    unitPrice: float
+    lineTotal: float
+
+
+class PurchaseOrderCreateRequest(BaseModel):
+    supplier: str = Field(..., min_length=2, max_length=120)
+    warehouse: str = Field(..., min_length=2, max_length=80)
+    expectedDelivery: Optional[str] = Field(None, max_length=40)
+    paymentTerms: str = Field("Net 30", min_length=2, max_length=40)
+    taxAmount: float = Field(0.0, ge=0.0)
+    shippingCost: float = Field(0.0, ge=0.0)
+    notes: Optional[str] = None
+    items: list[PurchaseOrderItemIn] = Field(..., min_length=1)
+
+
+class PurchaseOrderUpdateRequest(BaseModel):
+    supplier: Optional[str] = Field(None, min_length=2, max_length=120)
+    warehouse: Optional[str] = Field(None, min_length=2, max_length=80)
+    expectedDelivery: Optional[str] = Field(None, max_length=40)
+    paymentTerms: Optional[str] = Field(None, min_length=2, max_length=40)
+    taxAmount: Optional[float] = Field(None, ge=0.0)
+    shippingCost: Optional[float] = Field(None, ge=0.0)
+    notes: Optional[str] = None
+    items: Optional[list[PurchaseOrderItemIn]] = None
+
+
+class PoReceiveLineIn(BaseModel):
+    itemId: Optional[int] = None
+    sku: Optional[str] = None
+    receivedQty: int = Field(..., ge=0, le=1000000)
+
+
+class PoReceiveRequest(BaseModel):
+    lines: Optional[list[PoReceiveLineIn]] = None
+
+
 class PurchaseOrderOut(BaseModel):
     id: int
     poNumber: str
@@ -295,9 +344,20 @@ class PurchaseOrderOut(BaseModel):
     unitCost: int
     supplier: str
     quantity: int
+    receivedQty: int = 0
+    subtotal: float = 0.0
+    taxAmount: float = 0.0
+    shippingCost: float = 0.0
     totalEur: int
+    expectedDelivery: Optional[str] = None
+    paymentTerms: str = "Net 30"
+    notes: Optional[str] = None
+    createdBy: Optional[str] = None
     status: str
     createdAt: str
+    items: list[PurchaseOrderItemOut] = []
+    linkedShipmentIds: list[str] = []
+    linkedInvoiceCount: int = 0
 
 
 class PoNotificationStatusOut(BaseModel):
@@ -310,6 +370,110 @@ class PoActionOut(BaseModel):
     shipment: Optional[ShipmentOut] = None
     slackSent: bool = False
     detail: str
+
+
+class InvoiceItemIn(BaseModel):
+    sku: Optional[str] = Field(None, max_length=30)
+    description: str = Field(..., min_length=1, max_length=180)
+    quantity: int = Field(..., ge=1, le=1000000)
+    unitPrice: float = Field(..., ge=0.0, le=10000000)
+
+
+class InvoiceItemOut(BaseModel):
+    id: int
+    sku: Optional[str] = None
+    description: str
+    quantity: int
+    unitPrice: float
+    lineTotal: float
+
+
+class InvoicePaymentIn(BaseModel):
+    amount: float = Field(..., gt=0.0)
+    method: str = Field("ACH", min_length=2, max_length=40)
+    reference: Optional[str] = Field(None, max_length=80)
+    paidAt: Optional[str] = Field(None, max_length=30)
+
+
+class InvoicePaymentOut(BaseModel):
+    id: int
+    amount: float
+    method: str
+    reference: Optional[str] = None
+    paidAt: str
+    recordedBy: Optional[str] = None
+
+
+class InvoiceCreateRequest(BaseModel):
+    vendor: str = Field(..., min_length=2, max_length=120)
+    vendorInvoiceRef: Optional[str] = Field(None, max_length=60)
+    poId: Optional[int] = None
+    shipmentId: Optional[str] = Field(None, max_length=20)
+    warehouse: str = Field("Chicago Midwest Hub", min_length=2, max_length=80)
+    issueDate: Optional[str] = Field(None, max_length=20)
+    dueDate: Optional[str] = Field(None, max_length=20)
+    paymentTerms: str = Field("Net 30", min_length=2, max_length=40)
+    taxRate: float = Field(0.0, ge=0.0, le=100.0)
+    freightCost: float = Field(0.0, ge=0.0)
+    discount: float = Field(0.0, ge=0.0)
+    notes: Optional[str] = None
+    items: list[InvoiceItemIn] = Field(..., min_length=1)
+
+
+class InvoiceUpdateRequest(BaseModel):
+    vendor: Optional[str] = Field(None, min_length=2, max_length=120)
+    vendorInvoiceRef: Optional[str] = Field(None, max_length=60)
+    warehouse: Optional[str] = Field(None, min_length=2, max_length=80)
+    issueDate: Optional[str] = Field(None, max_length=20)
+    dueDate: Optional[str] = Field(None, max_length=20)
+    paymentTerms: Optional[str] = Field(None, min_length=2, max_length=40)
+    taxRate: Optional[float] = Field(None, ge=0.0, le=100.0)
+    freightCost: Optional[float] = Field(None, ge=0.0)
+    discount: Optional[float] = Field(None, ge=0.0)
+    notes: Optional[str] = None
+    items: Optional[list[InvoiceItemIn]] = None
+
+
+class InvoiceOut(BaseModel):
+    id: int
+    invoiceNumber: str
+    vendorInvoiceRef: Optional[str] = None
+    poId: Optional[int] = None
+    poNumber: Optional[str] = None
+    shipmentId: Optional[str] = None
+    vendor: str
+    warehouse: str
+    currency: str = "USD"
+    issueDate: str
+    dueDate: str
+    paymentTerms: str
+    subtotal: float
+    taxRate: float
+    taxAmount: float
+    freightCost: float
+    discount: float
+    totalAmount: float
+    amountPaid: float
+    balanceDue: float
+    status: str
+    isOverdue: bool = False
+    notes: Optional[str] = None
+    createdBy: Optional[str] = None
+    createdAt: str
+    items: list[InvoiceItemOut] = []
+    payments: list[InvoicePaymentOut] = []
+
+
+class ProcurementSummaryOut(BaseModel):
+    openPoCount: int
+    openPoValue: float
+    pendingReceiptCount: int
+    totalInvoiceCount: int
+    totalInvoicedValue: float
+    unpaidInvoiceCount: int
+    outstandingBalance: float
+    overdueInvoiceCount: int
+    overdueBalance: float
 
 
 class RoadCorridorOut(BaseModel):

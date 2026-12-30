@@ -60,6 +60,32 @@ async function request(path, options = {}) {
   return res.json();
 }
 
+async function downloadFile(path, filename) {
+  const token = getAuthToken();
+  const res = await fetch(`${API_BASE}${path}`, {
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+  });
+  if (!res.ok) {
+    let detail = res.statusText;
+    try {
+      const errBody = await res.json();
+      if (errBody?.detail) detail = errBody.detail;
+    } catch {
+      // ignore
+    }
+    throw new Error(detail || `API ${res.status}`);
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
 export const api = {
   health: () => request('/api/health'),
   signup: (payload) =>
@@ -120,15 +146,68 @@ export const api = {
       method: 'POST',
     }),
   getPurchaseOrders: () => request('/api/purchase-orders'),
+  createPurchaseOrder: (payload) =>
+    request('/api/purchase-orders', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updatePurchaseOrder: (poId, payload) =>
+    request(`/api/purchase-orders/${poId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  cancelPurchaseOrder: (poId) =>
+    request(`/api/purchase-orders/${poId}/cancel`, {
+      method: 'POST',
+    }),
+  downloadPurchaseOrderPdf: (poId, poNumber) =>
+    downloadFile(`/api/purchase-orders/${poId}/pdf`, `${poNumber || `PO-${poId}`}.pdf`),
   getPoNotificationStatus: () => request('/api/purchase-orders/notification-status'),
   sendPurchaseOrder: (poId) =>
     request(`/api/purchase-orders/${poId}/send`, {
       method: 'POST',
     }),
-  receivePurchaseOrder: (poId) =>
+  receivePurchaseOrder: (poId, lines = null) =>
     request(`/api/purchase-orders/${poId}/receive`, {
       method: 'POST',
+      body: JSON.stringify(lines ? { lines } : {}),
     }),
+  getProcurementSummary: () => request('/api/procurement/summary'),
+  getInvoices: (status = 'all') =>
+    request(`/api/invoices${status && status !== 'all' ? `?status=${encodeURIComponent(status)}` : ''}`),
+  createInvoice: (payload) =>
+    request('/api/invoices', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  createInvoiceFromPo: (poId) =>
+    request(`/api/invoices/from-po/${poId}`, {
+      method: 'POST',
+    }),
+  createInvoiceFromShipment: (shipmentId) =>
+    request(`/api/invoices/from-shipment/${encodeURIComponent(shipmentId)}`, {
+      method: 'POST',
+    }),
+  updateInvoice: (invoiceId, payload) =>
+    request(`/api/invoices/${invoiceId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  issueInvoice: (invoiceId) =>
+    request(`/api/invoices/${invoiceId}/issue`, {
+      method: 'POST',
+    }),
+  recordInvoicePayment: (invoiceId, payload) =>
+    request(`/api/invoices/${invoiceId}/payments`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  voidInvoice: (invoiceId) =>
+    request(`/api/invoices/${invoiceId}/void`, {
+      method: 'POST',
+    }),
+  downloadInvoicePdf: (invoiceId, invoiceNumber) =>
+    downloadFile(`/api/invoices/${invoiceId}/pdf`, `${invoiceNumber || `INV-${invoiceId}`}.pdf`),
   getExceptions: () => request('/api/exceptions'),
   createException: (payload) =>
     request('/api/exceptions', {

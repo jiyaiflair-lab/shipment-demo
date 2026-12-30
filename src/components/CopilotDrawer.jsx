@@ -198,7 +198,7 @@ export default function CopilotDrawer({
   const statusText = !backendConnected
     ? 'Offline Preview'
     : copilotStatus?.providers?.openai
-    ? 'Multi-LLM RAG (OpenAI · Gemini · Mistral)'
+    ? 'Multi-LLM RAG'
     : copilotStatus?.providers?.gemini
     ? 'Gemini + pgvector RAG'
     : copilotStatus?.providers?.mistral

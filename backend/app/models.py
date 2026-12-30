@@ -83,11 +83,89 @@ class PurchaseOrder(Base):
     __tablename__ = "purchase_orders"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
+    po_number = Column(String(40), nullable=True, index=True)
     sku = Column(String(30), nullable=False, index=True)
     supplier = Column(String(120), nullable=False)
+    warehouse = Column(String(80), nullable=True)
     quantity = Column(Integer, nullable=False)
+    subtotal = Column(Integer, nullable=False, default=0)
+    tax_amount = Column(Integer, nullable=False, default=0)
+    shipping_cost = Column(Integer, nullable=False, default=0)
     total_eur = Column(Integer, nullable=False)
+    expected_delivery = Column(String(40), nullable=True)
+    payment_terms = Column(String(40), nullable=False, default="Net 30")
+    notes = Column(Text, nullable=True)
+    created_by = Column(String(120), nullable=True)
     status = Column(String(30), nullable=False, default="Drafted")
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_at = Column(DateTime, nullable=True, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class PurchaseOrderItem(Base):
+    __tablename__ = "purchase_order_items"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    po_id = Column(Integer, nullable=False, index=True)
+    sku = Column(String(30), nullable=False, index=True)
+    description = Column(String(180), nullable=False)
+    ordered_qty = Column(Integer, nullable=False)
+    received_qty = Column(Integer, nullable=False, default=0)
+    unit_price = Column(Float, nullable=False)
+    line_total = Column(Float, nullable=False)
+
+
+class Invoice(Base):
+    """Accounts Payable (AP) supplier invoice."""
+
+    __tablename__ = "invoices"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    invoice_number = Column(String(40), unique=True, nullable=False, index=True)
+    vendor_invoice_ref = Column(String(60), nullable=True)
+    po_id = Column(Integer, nullable=True, index=True)
+    shipment_id = Column(String(20), nullable=True, index=True)
+    vendor = Column(String(120), nullable=False)
+    warehouse = Column(String(80), nullable=False, default="Chicago Midwest Hub")
+    currency = Column(String(10), nullable=False, default="USD")
+    issue_date = Column(String(20), nullable=False)
+    due_date = Column(String(20), nullable=False)
+    payment_terms = Column(String(40), nullable=False, default="Net 30")
+    subtotal = Column(Float, nullable=False, default=0.0)
+    tax_rate = Column(Float, nullable=False, default=0.0)
+    tax_amount = Column(Float, nullable=False, default=0.0)
+    freight_cost = Column(Float, nullable=False, default=0.0)
+    discount = Column(Float, nullable=False, default=0.0)
+    total_amount = Column(Float, nullable=False, default=0.0)
+    amount_paid = Column(Float, nullable=False, default=0.0)
+    status = Column(String(30), nullable=False, default="Draft")
+    notes = Column(Text, nullable=True)
+    created_by = Column(String(120), nullable=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_at = Column(DateTime, nullable=True, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class InvoiceItem(Base):
+    __tablename__ = "invoice_items"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    invoice_id = Column(Integer, nullable=False, index=True)
+    sku = Column(String(30), nullable=True)
+    description = Column(String(180), nullable=False)
+    quantity = Column(Integer, nullable=False)
+    unit_price = Column(Float, nullable=False)
+    line_total = Column(Float, nullable=False)
+
+
+class InvoicePayment(Base):
+    __tablename__ = "invoice_payments"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    invoice_id = Column(Integer, nullable=False, index=True)
+    amount = Column(Float, nullable=False)
+    method = Column(String(40), nullable=False, default="ACH")
+    reference = Column(String(80), nullable=True)
+    paid_at = Column(String(30), nullable=False)
+    recorded_by = Column(String(120), nullable=True)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
 

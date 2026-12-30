@@ -5,6 +5,7 @@ import {
   ShieldAlert,
   Boxes,
   BellRing,
+  Receipt,
   Sparkles,
   CheckCircle2,
   LogOut,
@@ -16,6 +17,7 @@ const NAV_ITEMS = [
   { id: 'shipments', label: 'Shipments', icon: Truck },
   { id: 'risk', label: 'Risk Intelligence', icon: ShieldAlert },
   { id: 'inventory', label: 'Inventory & Forecast', icon: Boxes },
+  { id: 'procurement', label: 'Procurement & Invoices', icon: Receipt },
   { id: 'exceptions', label: 'Exceptions', icon: BellRing },
 ];
 
@@ -25,6 +27,7 @@ export default function Sidebar({
   atRiskCount,
   openExceptionCount,
   stockoutCount,
+  overdueInvoiceCount = 0,
   backendConnected = false,
   user,
   onLogout,
@@ -46,6 +49,12 @@ export default function Sidebar({
     if (id === 'inventory' && stockoutCount > 0) {
       return {
         count: stockoutCount,
+        tone: 'bg-rose-100 text-rose-700 dark:bg-rose-950/80 dark:text-rose-300',
+      };
+    }
+    if (id === 'procurement' && overdueInvoiceCount > 0) {
+      return {
+        count: overdueInvoiceCount,
         tone: 'bg-rose-100 text-rose-700 dark:bg-rose-950/80 dark:text-rose-300',
       };
     }

@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from sqlalchemy.orm import Session
 
 from .models import (
@@ -7,8 +7,12 @@ from .models import (
     ExceptionRecord,
     Hub,
     InventoryItem,
+    Invoice,
+    InvoiceItem,
+    InvoicePayment,
     KnowledgeDocument,
     PurchaseOrder,
+    PurchaseOrderItem,
     Shipment,
     User,
 )
@@ -887,6 +891,222 @@ US_KNOWLEDGE = [
 ]
 
 
+def _seed_purchase_orders_and_invoices(db: Session) -> None:
+    """Seed realistic multi-line POs and AP supplier invoices across lifecycle statuses."""
+    today = date.today()
+
+    if db.query(PurchaseOrder).count() == 0:
+        po1 = PurchaseOrder(
+            po_number="PO-US-0001",
+            sku="SKU-118",
+            supplier="Summit Home Goods",
+            warehouse="Denver Mountain Hub",
+            quantity=900,
+            subtotal=12600,
+            tax_amount=0,
+            shipping_cost=420,
+            total_eur=13020,
+            expected_delivery=(today + timedelta(days=5)).isoformat(),
+            payment_terms="Net 30",
+            notes="Standard palletized replenishment for Denver DC.",
+            created_by="Ananya Mehta",
+            status="Drafted",
+        )
+        po2 = PurchaseOrder(
+            po_number="PO-US-0002",
+            sku="SKU-510",
+            supplier="VoltTech Accessories",
+            warehouse="Los Angeles Fulfillment Hub",
+            quantity=300,
+            subtotal=8400,
+            tax_amount=504,
+            shipping_cost=260,
+            total_eur=9164,
+            expected_delivery=(today + timedelta(days=3)).isoformat(),
+            payment_terms="Net 30",
+            notes="Priority restock ahead of weekend promotion.",
+            created_by="Ananya Mehta",
+            status="Ordered",
+        )
+        po3 = PurchaseOrder(
+            po_number="PO-US-0003",
+            sku="SKU-402",
+            supplier="SoundWave Wholesale",
+            warehouse="Chicago Midwest Hub",
+            quantity=320,
+            subtotal=30960,
+            tax_amount=1858,
+            shipping_cost=650,
+            total_eur=33468,
+            expected_delivery=(today - timedelta(days=2)).isoformat(),
+            payment_terms="Net 15",
+            notes="Multi-SKU electronics replenishment — partial dock receipt verified.",
+            created_by="Ananya Mehta",
+            status="Received",
+        )
+        db.add_all([po1, po2, po3])
+        db.flush()
+
+        db.add_all(
+            [
+                PurchaseOrderItem(
+                    po_id=po1.id,
+                    sku="SKU-118",
+                    description="Insulated Travel Mugs (20 oz)",
+                    ordered_qty=900,
+                    received_qty=0,
+                    unit_price=14.0,
+                    line_total=12600.0,
+                ),
+                PurchaseOrderItem(
+                    po_id=po2.id,
+                    sku="SKU-510",
+                    description="USB-C Fast Chargers (65W)",
+                    ordered_qty=300,
+                    received_qty=0,
+                    unit_price=28.0,
+                    line_total=8400.0,
+                ),
+                PurchaseOrderItem(
+                    po_id=po3.id,
+                    sku="SKU-402",
+                    description="Wireless Noise-Canceling Headphones",
+                    ordered_qty=200,
+                    received_qty=200,
+                    unit_price=138.0,
+                    line_total=27600.0,
+                ),
+                PurchaseOrderItem(
+                    po_id=po3.id,
+                    sku="SKU-510",
+                    description="USB-C Fast Chargers (65W)",
+                    ordered_qty=120,
+                    received_qty=120,
+                    unit_price=28.0,
+                    line_total=3360.0,
+                ),
+            ]
+        )
+        db.flush()
+
+    if db.query(Invoice).count() == 0:
+        po_map = {p.po_number: p for p in db.query(PurchaseOrder).all()}
+        po2 = po_map.get("PO-US-0002")
+        po3 = po_map.get("PO-US-0003")
+
+        inv_paid = Invoice(
+            invoice_number="INV-US-1001",
+            vendor_invoice_ref="SW-88412",
+            po_id=po3.id if po3 else None,
+            shipment_id="SHP-4084",
+            vendor="SoundWave Wholesale",
+            warehouse="Chicago Midwest Hub",
+            currency="USD",
+            issue_date=(today - timedelta(days=20)).isoformat(),
+            due_date=(today - timedelta(days=5)).isoformat(),
+            payment_terms="Net 15",
+            subtotal=30960.0,
+            tax_rate=6.0,
+            tax_amount=1857.6,
+            freight_cost=650.0,
+            discount=0.0,
+            total_amount=33467.6,
+            amount_paid=33467.6,
+            status="Paid",
+            notes="Paid in full via ACH after Chicago delivery confirmation.",
+            created_by="Ananya Mehta",
+        )
+        inv_partial = Invoice(
+            invoice_number="INV-US-1002",
+            vendor_invoice_ref="VT-2026-441",
+            po_id=po2.id if po2 else None,
+            vendor="VoltTech Accessories",
+            warehouse="Los Angeles Fulfillment Hub",
+            currency="USD",
+            issue_date=(today - timedelta(days=10)).isoformat(),
+            due_date=(today + timedelta(days=20)).isoformat(),
+            payment_terms="Net 30",
+            subtotal=8400.0,
+            tax_rate=6.0,
+            tax_amount=504.0,
+            freight_cost=260.0,
+            discount=0.0,
+            total_amount=9164.0,
+            amount_paid=4500.0,
+            status="Partially Paid",
+            notes="50% deposit paid on dispatch; balance due after dock receipt.",
+            created_by="Ananya Mehta",
+        )
+        inv_overdue = Invoice(
+            invoice_number="INV-US-1003",
+            vendor_invoice_ref="GC-9031",
+            vendor="GlowCraft Beauty Supply",
+            warehouse="Newark / NYC Metro Hub",
+            currency="USD",
+            issue_date=(today - timedelta(days=42)).isoformat(),
+            due_date=(today - timedelta(days=12)).isoformat(),
+            payment_terms="Net 30",
+            subtotal=7800.0,
+            tax_rate=7.0,
+            tax_amount=546.0,
+            freight_cost=190.0,
+            discount=150.0,
+            total_amount=8386.0,
+            amount_paid=0.0,
+            status="Issued",
+            notes="Pending AP review — overdue by 12 days.",
+            created_by="Ananya Mehta",
+        )
+        inv_draft = Invoice(
+            invoice_number="INV-US-1004",
+            vendor_invoice_ref="SA-5520",
+            vendor="Stride Athletic Co.",
+            warehouse="Atlanta Southeast DC",
+            currency="USD",
+            issue_date=today.isoformat(),
+            due_date=(today + timedelta(days=30)).isoformat(),
+            payment_terms="Net 30",
+            subtotal=12600.0,
+            tax_rate=0.0,
+            tax_amount=0.0,
+            freight_cost=340.0,
+            discount=0.0,
+            total_amount=12940.0,
+            amount_paid=0.0,
+            status="Draft",
+            notes="Awaiting Atlanta receiving sign-off before issuing.",
+            created_by="Ananya Mehta",
+        )
+        db.add_all([inv_paid, inv_partial, inv_overdue, inv_draft])
+        db.flush()
+
+        db.add_all(
+            [
+                InvoiceItem(invoice_id=inv_paid.id, sku="SKU-402", description="Wireless Noise-Canceling Headphones", quantity=200, unit_price=138.0, line_total=27600.0),
+                InvoiceItem(invoice_id=inv_paid.id, sku="SKU-510", description="USB-C Fast Chargers (65W)", quantity=120, unit_price=28.0, line_total=3360.0),
+                InvoiceItem(invoice_id=inv_partial.id, sku="SKU-510", description="USB-C Fast Chargers (65W)", quantity=300, unit_price=28.0, line_total=8400.0),
+                InvoiceItem(invoice_id=inv_overdue.id, sku="SKU-915", description="Skincare Holiday Gift Box", quantity=200, unit_price=39.0, line_total=7800.0),
+                InvoiceItem(invoice_id=inv_draft.id, sku="SKU-709", description="Everyday Running Shoes", quantity=300, unit_price=42.0, line_total=12600.0),
+                InvoicePayment(
+                    invoice_id=inv_paid.id,
+                    amount=33467.6,
+                    method="ACH",
+                    reference="ACH-992014",
+                    paid_at=(today - timedelta(days=7)).isoformat(),
+                    recorded_by="Ananya Mehta",
+                ),
+                InvoicePayment(
+                    invoice_id=inv_partial.id,
+                    amount=4500.0,
+                    method="Wire",
+                    reference="WIRE-44028",
+                    paid_at=(today - timedelta(days=8)).isoformat(),
+                    recorded_by="Ananya Mehta",
+                ),
+            ]
+        )
+
+
 def seed_database(db: Session) -> None:
     """Populate database with plain-English US retail & e-commerce seed data if empty."""
     if db.query(Hub).count() == 0:
@@ -901,9 +1121,7 @@ def seed_database(db: Session) -> None:
         for row in build_us_inventory():
             db.add(InventoryItem(**row))
 
-    if db.query(PurchaseOrder).count() == 0:
-        for row in US_PURCHASE_ORDERS:
-            db.add(PurchaseOrder(**row))
+    _seed_purchase_orders_and_invoices(db)
 
     if db.query(ExceptionRecord).count() == 0:
         for row in build_us_exceptions():
@@ -931,6 +1149,10 @@ def seed_database(db: Session) -> None:
 def reset_demo_data(db: Session, preserve_users: bool = True) -> None:
     """Clear operational tables and re-seed the live US retail/e-commerce dataset cleanly."""
     db.query(EscalationLog).delete()
+    db.query(InvoicePayment).delete()
+    db.query(InvoiceItem).delete()
+    db.query(Invoice).delete()
+    db.query(PurchaseOrderItem).delete()
     db.query(PurchaseOrder).delete()
     db.query(ExceptionRecord).delete()
     db.query(InventoryItem).delete()

@@ -1,7 +1,8 @@
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from .config import settings
@@ -18,8 +19,10 @@ from .models import (
     ExceptionRecord,
     Hub,
     InventoryItem,
+    Invoice,
     KnowledgeDocument,
     PurchaseOrder,
+    PurchaseOrderItem,
     Shipment,
     User,
 )
@@ -41,6 +44,10 @@ from .schemas import (
     HubOut,
     InventoryCreateRequest,
     InventoryOut,
+    InvoiceCreateRequest,
+    InvoiceOut,
+    InvoicePaymentIn,
+    InvoiceUpdateRequest,
     KnowledgeOut,
     LoginRequest,
     MitigateRequest,
@@ -49,7 +56,11 @@ from .schemas import (
     NlpParseRequest,
     PoActionOut,
     PoNotificationStatusOut,
+    PoReceiveRequest,
+    ProcurementSummaryOut,
+    PurchaseOrderCreateRequest,
     PurchaseOrderOut,
+    PurchaseOrderUpdateRequest,
     RiskModelInfoOut,
     RiskSimulateOut,
     RiskSimulateRequest,
@@ -91,12 +102,30 @@ from .services.inventory_service import (
     recalculate_sku,
     transfer_stock,
 )
+from .services.invoice_service import (
+    compute_procurement_summary,
+    create_invoice,
+    create_invoice_from_po,
+    create_invoice_from_shipment,
+    issue_invoice,
+    record_invoice_payment,
+    serialize_invoice,
+    update_invoice,
+    void_invoice,
+)
 from .services.mitigation_service import generate_mitigations
+from .services.pdf_service import generate_invoice_pdf, generate_po_pdf
 from .services.po_service import (
+    cancel_purchase_order,
+    create_purchase_order,
+    ensure_po_items,
     format_po_number,
     get_po_notification_status,
+    get_po_number,
     send_po_slack_notification,
     serialize_po,
+    serialize_po_rich,
+    update_purchase_order,
 )
 from .services.rag_service import (
     answer_copilot_query,
@@ -476,7 +505,7 @@ def telemetry_tick(
         hubs=[_serialize_hub(h) for h in db.query(Hub).all()],
         shipments=[_serialize_shipment(s) for s in all_shipments],
         inventory=[_serialize_inventory(i, shipments=all_shipments) for i in items_by_sku.values()],
-        purchaseOrders=[PurchaseOrderOut(**serialize_po(po, items_by_sku.get(po.sku))) for po in orders],
+        purchaseOrders=[PurchaseOrderOut(**serialize_po_rich(db, po, items_by_sku)) for po in orders],
         advancedIds=res["advancedIds"],
         deliveredIds=res["deliveredIds"],
     )
@@ -496,7 +525,7 @@ def demo_reset(
         shipments=[_serialize_shipment(s) for s in db.query(Shipment).all()],
         inventory=[_serialize_inventory(i) for i in db.query(InventoryItem).all()],
         exceptions=[_serialize_exception(e) for e in db.query(ExceptionRecord).all()],
-        purchaseOrders=[PurchaseOrderOut(**serialize_po(po, items_by_sku.get(po.sku))) for po in orders],
+        purchaseOrders=[PurchaseOrderOut(**serialize_po_rich(db, po, items_by_sku)) for po in orders],
     )
 
 
@@ -573,13 +602,34 @@ def draft_purchase_order(
 
     if not item.po_drafted and item.recommended_reorder > 0:
         item.po_drafted = True
+        qty = int(item.recommended_reorder)
+        unit_price = float(item.unit_cost)
+        line_total = round(qty * unit_price, 2)
+        new_po = PurchaseOrder(
+            sku=item.sku,
+            supplier=item.supplier,
+            warehouse=item.warehouse,
+            quantity=qty,
+            subtotal=int(round(line_total)),
+            tax_amount=0,
+            shipping_cost=0,
+            total_eur=int(round(line_total)),
+            payment_terms="Net 30",
+            created_by=current_user.full_name,
+            status="Drafted",
+        )
+        db.add(new_po)
+        db.flush()
+        new_po.po_number = format_po_number(new_po.id)
         db.add(
-            PurchaseOrder(
+            PurchaseOrderItem(
+                po_id=new_po.id,
                 sku=item.sku,
-                supplier=item.supplier,
-                quantity=item.recommended_reorder,
-                total_eur=item.recommended_reorder * item.unit_cost,
-                status="Drafted",
+                description=item.name,
+                ordered_qty=qty,
+                received_qty=0,
+                unit_price=unit_price,
+                line_total=line_total,
             )
         )
         db.commit()
@@ -595,7 +645,80 @@ def list_purchase_orders(
 ):
     items_by_sku = {i.sku: i for i in db.query(InventoryItem).all()}
     orders = db.query(PurchaseOrder).order_by(PurchaseOrder.id.desc()).all()
-    return [PurchaseOrderOut(**serialize_po(po, items_by_sku.get(po.sku))) for po in orders]
+    return [PurchaseOrderOut(**serialize_po_rich(db, po, items_by_sku)) for po in orders]
+
+
+@app.post("/api/purchase-orders", response_model=PurchaseOrderOut)
+def create_po_endpoint(
+    payload: PurchaseOrderCreateRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        po = create_purchase_order(db, payload.model_dump(), created_by=current_user.full_name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    invalidate_rag_cache()
+    items_by_sku = {i.sku: i for i in db.query(InventoryItem).all()}
+    return PurchaseOrderOut(**serialize_po_rich(db, po, items_by_sku))
+
+
+@app.patch("/api/purchase-orders/{po_id}", response_model=PurchaseOrderOut)
+def update_po_endpoint(
+    po_id: int,
+    payload: PurchaseOrderUpdateRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    po = db.query(PurchaseOrder).filter(PurchaseOrder.id == po_id).first()
+    if not po:
+        raise HTTPException(status_code=404, detail="Purchase Order not found")
+    try:
+        po = update_purchase_order(db, po, payload.model_dump(exclude_unset=True))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    invalidate_rag_cache()
+    items_by_sku = {i.sku: i for i in db.query(InventoryItem).all()}
+    return PurchaseOrderOut(**serialize_po_rich(db, po, items_by_sku))
+
+
+@app.post("/api/purchase-orders/{po_id}/cancel", response_model=PurchaseOrderOut)
+def cancel_po_endpoint(
+    po_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    po = db.query(PurchaseOrder).filter(PurchaseOrder.id == po_id).first()
+    if not po:
+        raise HTTPException(status_code=404, detail="Purchase Order not found")
+    try:
+        po = cancel_purchase_order(db, po)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    invalidate_rag_cache()
+    items_by_sku = {i.sku: i for i in db.query(InventoryItem).all()}
+    return PurchaseOrderOut(**serialize_po_rich(db, po, items_by_sku))
+
+
+@app.get("/api/purchase-orders/{po_id}/pdf")
+def download_po_pdf(
+    po_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    po = db.query(PurchaseOrder).filter(PurchaseOrder.id == po_id).first()
+    if not po:
+        raise HTTPException(status_code=404, detail="Purchase Order not found")
+    items_by_sku = {i.sku: i for i in db.query(InventoryItem).all()}
+    po_data = serialize_po_rich(db, po, items_by_sku)
+    pdf_bytes = generate_po_pdf(po_data)
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{po_data["poNumber"]}.pdf"'
+        },
+    )
 
 
 @app.get("/api/purchase-orders/notification-status", response_model=PoNotificationStatusOut)
@@ -612,27 +735,29 @@ def send_purchase_order(
     po = db.query(PurchaseOrder).filter(PurchaseOrder.id == po_id).first()
     if not po:
         raise HTTPException(status_code=404, detail="Purchase Order not found")
-    if po.status == "Received":
-        raise HTTPException(status_code=400, detail="Purchase Order has already been received")
+    if po.status in ("Received", "Cancelled"):
+        raise HTTPException(status_code=400, detail=f"Purchase Order is already {po.status}")
 
-    item = db.query(InventoryItem).filter(InventoryItem.sku == po.sku).first()
+    items_by_sku = {i.sku: i for i in db.query(InventoryItem).all()}
+    lines = ensure_po_items(db, po, items_by_sku)
+    item = items_by_sku.get(po.sku)
     po.status = "Ordered"
+    po.updated_at = datetime.utcnow()
     db.commit()
     db.refresh(po)
 
     # Auto-create a linked inbound shipment when sending PO to supplier
     spawned_shipment = None
-    po_num = format_po_number(po.id)
+    po_num = get_po_number(po)
     existing_shp = (
         db.query(Shipment)
-        .filter(Shipment.order_ref == po_num, Shipment.sku == po.sku)
+        .filter(Shipment.order_ref == po_num)
         .first()
     )
     if existing_shp is None and item is not None:
         hubs = db.query(Hub).all()
-        dest_hub = find_hub_for_warehouse(item.warehouse, hubs)
+        dest_hub = find_hub_for_warehouse(po.warehouse or item.warehouse, hubs)
         if dest_hub:
-            # Pick a distinct supplier origin hub (lowest-dwell non-dest hub)
             origin_hub = min(
                 [h for h in hubs if h.id != dest_hub.id],
                 key=lambda h: float(h.dwell_hrs or 0.0),
@@ -640,11 +765,17 @@ def send_purchase_order(
             )
             if origin_hub.id != dest_hub.id:
                 try:
-                    eta_str = (datetime.now() + __import__("datetime").timedelta(days=max(2, item.lead_time_days))).strftime("%Y-%m-%d %H:%M")
+                    lead_days = max(2, item.lead_time_days)
+                    eta_str = (datetime.now() + timedelta(days=lead_days)).strftime("%Y-%m-%d %H:%M")
+                    cargo_label = (
+                        f"{len(lines)} SKUs ({po.supplier} PO)"
+                        if len(lines) > 1
+                        else f"{item.name} (PO Replenishment)"
+                    )
                     spawned_shipment = create_scored_shipment(
                         db,
                         {
-                            "cargo": f"{item.name} (PO Replenishment)",
+                            "cargo": cargo_label,
                             "category": item.category,
                             "mode": "Road",
                             "carrier": "UPS Freight",
@@ -653,9 +784,9 @@ def send_purchase_order(
                             "plannedEta": eta_str,
                             "valueEur": max(100, int(po.total_eur)),
                             "sku": item.sku,
-                            "quantity": int(po.quantity),
+                            "quantity": int(sum(int(l.ordered_qty) for l in lines)),
                             "temperature": "Room Temp (18°C)",
-                            "slaRemainingHrs": max(24, int(item.lead_time_days) * 24),
+                            "slaRemainingHrs": max(24, lead_days * 24),
                             "orderRef": po_num,
                         },
                     )
@@ -663,19 +794,19 @@ def send_purchase_order(
                     print(f"[PO Shipment Spawn Warning] {po_num}: {exc}")
 
     slack_res = send_po_slack_notification(
-        po, item, triggered_by=current_user.full_name, event_type="ordered"
+        po, item, triggered_by=current_user.full_name, event_type="ordered", line_count=len(lines)
     )
     invalidate_rag_cache()
 
     detail = (
         f"{po_num} ordered"
-        + (f" · created inbound {spawned_shipment.id} (+{po.quantity} {po.sku})" if spawned_shipment else "")
-        + (f" · Slack sent" if slack_res["sent"] else "")
+        + (f" · created inbound {spawned_shipment.id}" if spawned_shipment else "")
+        + (" · Slack sent" if slack_res["sent"] else "")
     )
 
     all_shipments = db.query(Shipment).all()
     return PoActionOut(
-        po=PurchaseOrderOut(**serialize_po(po, item)),
+        po=PurchaseOrderOut(**serialize_po_rich(db, po, items_by_sku)),
         inventoryItem=_serialize_inventory(item, shipments=all_shipments) if item else None,
         shipment=_serialize_shipment(spawned_shipment) if spawned_shipment else None,
         slackSent=slack_res["sent"],
@@ -686,64 +817,280 @@ def send_purchase_order(
 @app.post("/api/purchase-orders/{po_id}/receive", response_model=PoActionOut)
 def receive_purchase_order(
     po_id: int,
+    payload: PoReceiveRequest | None = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     po = db.query(PurchaseOrder).filter(PurchaseOrder.id == po_id).first()
     if not po:
         raise HTTPException(status_code=404, detail="Purchase Order not found")
-    if po.status == "Received":
-        raise HTTPException(status_code=400, detail="Purchase Order already received")
+    if po.status in ("Received", "Cancelled"):
+        raise HTTPException(status_code=400, detail=f"Purchase Order is already {po.status}")
 
-    po.status = "Received"
-    po_num = format_po_number(po.id)
-    linked_shp = (
-        db.query(Shipment)
-        .filter(Shipment.order_ref == po_num, Shipment.sku == po.sku)
-        .first()
-    )
+    items_by_sku = {i.sku: i for i in db.query(InventoryItem).all()}
+    lines = ensure_po_items(db, po, items_by_sku)
+    po_num = get_po_number(po)
+    linked_shp = db.query(Shipment).filter(Shipment.order_ref == po_num).first()
     already_applied = bool(linked_shp and linked_shp.inventory_applied)
 
-    item = db.query(InventoryItem).filter(InventoryItem.sku == po.sku).first()
+    received_delta_total = 0
+    if payload and payload.lines:
+        by_id = {ln.id: ln for ln in lines}
+        by_sku = {ln.sku: ln for ln in lines}
+        for req_line in payload.lines:
+            ln = by_id.get(req_line.itemId) if req_line.itemId else by_sku.get((req_line.sku or "").upper())
+            if not ln:
+                continue
+            remaining = max(0, int(ln.ordered_qty) - int(ln.received_qty or 0))
+            add_qty = min(remaining, max(0, int(req_line.receivedQty)))
+            if add_qty <= 0:
+                continue
+            ln.received_qty = int(ln.received_qty or 0) + add_qty
+            received_delta_total += add_qty
+            inv_item = items_by_sku.get(ln.sku)
+            if inv_item and not already_applied:
+                receive_stock(db, inv_item, add_qty, shipments=db.query(Shipment).all())
+    else:
+        for ln in lines:
+            remaining = max(0, int(ln.ordered_qty) - int(ln.received_qty or 0))
+            if remaining <= 0:
+                continue
+            ln.received_qty = int(ln.ordered_qty)
+            received_delta_total += remaining
+            inv_item = items_by_sku.get(ln.sku)
+            if inv_item and not already_applied:
+                receive_stock(db, inv_item, remaining, shipments=db.query(Shipment).all())
+
+    all_done = all(int(ln.received_qty or 0) >= int(ln.ordered_qty) for ln in lines)
+    po.status = "Received" if all_done else ("Partially Received" if any(int(ln.received_qty or 0) > 0 for ln in lines) else po.status)
+    po.updated_at = datetime.utcnow()
+
     all_shipments = db.query(Shipment).all()
-    if linked_shp and linked_shp.status != "Delivered":
+    if all_done and linked_shp and linked_shp.status != "Delivered":
         linked_shp.inventory_applied = True
         deliver_shipment(db, linked_shp, commit=False)
         all_shipments = db.query(Shipment).all()
 
-    if item and not already_applied:
-        receive_stock(db, item, po.quantity, shipments=all_shipments)
-    elif item:
-        recalculate_sku(db, item, shipments=all_shipments)
+    primary_item = items_by_sku.get(po.sku)
+    if primary_item:
+        recalculate_sku(db, primary_item, shipments=all_shipments)
 
     db.commit()
     db.refresh(po)
-    if item:
-        db.refresh(item)
+    if primary_item:
+        db.refresh(primary_item)
     if linked_shp:
         db.refresh(linked_shp)
 
     slack_res = send_po_slack_notification(
-        po, item, triggered_by=current_user.full_name, event_type="received"
+        po,
+        primary_item,
+        triggered_by=current_user.full_name,
+        event_type="received" if all_done else "ordered",
+        line_count=len(lines),
     )
     invalidate_rag_cache()
 
     detail = (
-        f"Received +{po.quantity} units of {po.sku}; warehouse stock updated to {item.current_stock} ({item.status})"
-        if item
-        else f"Marked {po.id} Received"
+        f"{po_num}: received +{received_delta_total} units ({po.status})"
+        + (f" · {linked_shp.id} closed" if (all_done and linked_shp) else "")
+        + (" · Slack confirmed" if slack_res["sent"] else "")
     )
-    if linked_shp:
-        detail += f" · {linked_shp.id} closed"
-    if slack_res["sent"]:
-        detail += " · Slack confirmed"
 
     return PoActionOut(
-        po=PurchaseOrderOut(**serialize_po(po, item)),
-        inventoryItem=_serialize_inventory(item, shipments=all_shipments) if item else None,
+        po=PurchaseOrderOut(**serialize_po_rich(db, po, items_by_sku)),
+        inventoryItem=_serialize_inventory(primary_item, shipments=all_shipments) if primary_item else None,
         shipment=_serialize_shipment(linked_shp) if linked_shp else None,
         slackSent=slack_res["sent"],
         detail=detail,
+    )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# AP Invoices & Procurement Summary
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+@app.get("/api/procurement/summary", response_model=ProcurementSummaryOut)
+def get_procurement_summary(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return ProcurementSummaryOut(**compute_procurement_summary(db))
+
+
+@app.get("/api/invoices", response_model=list[InvoiceOut])
+def list_invoices(
+    status: str | None = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    rows = db.query(Invoice).order_by(Invoice.id.desc()).all()
+    serialized = [serialize_invoice(db, inv) for inv in rows]
+    if status and status.lower() != "all":
+        st_low = status.lower()
+        if st_low == "overdue":
+            serialized = [s for s in serialized if s["isOverdue"]]
+        else:
+            serialized = [s for s in serialized if s["status"].lower() == st_low]
+    return [InvoiceOut(**s) for s in serialized]
+
+
+@app.post("/api/invoices", response_model=InvoiceOut)
+def create_invoice_endpoint(
+    payload: InvoiceCreateRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        inv = create_invoice(db, payload.model_dump(), created_by=current_user.full_name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    invalidate_rag_cache()
+    return InvoiceOut(**serialize_invoice(db, inv))
+
+
+@app.post("/api/invoices/from-po/{po_id}", response_model=InvoiceOut)
+def create_invoice_from_po_endpoint(
+    po_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    po = db.query(PurchaseOrder).filter(PurchaseOrder.id == po_id).first()
+    if not po:
+        raise HTTPException(status_code=404, detail="Purchase Order not found")
+    try:
+        inv = create_invoice_from_po(db, po, created_by=current_user.full_name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    invalidate_rag_cache()
+    return InvoiceOut(**serialize_invoice(db, inv))
+
+
+@app.post("/api/invoices/from-shipment/{shipment_id}", response_model=InvoiceOut)
+def create_invoice_from_shipment_endpoint(
+    shipment_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    shp = db.query(Shipment).filter(Shipment.id == shipment_id).first()
+    if not shp:
+        raise HTTPException(status_code=404, detail="Shipment not found")
+    try:
+        inv = create_invoice_from_shipment(db, shp, created_by=current_user.full_name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    invalidate_rag_cache()
+    return InvoiceOut(**serialize_invoice(db, inv))
+
+
+@app.get("/api/invoices/{invoice_id}", response_model=InvoiceOut)
+def get_invoice_endpoint(
+    invoice_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    inv = db.query(Invoice).filter(Invoice.id == invoice_id).first()
+    if not inv:
+        raise HTTPException(status_code=404, detail="Invoice not found")
+    return InvoiceOut(**serialize_invoice(db, inv))
+
+
+@app.patch("/api/invoices/{invoice_id}", response_model=InvoiceOut)
+def update_invoice_endpoint(
+    invoice_id: int,
+    payload: InvoiceUpdateRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    inv = db.query(Invoice).filter(Invoice.id == invoice_id).first()
+    if not inv:
+        raise HTTPException(status_code=404, detail="Invoice not found")
+    try:
+        inv = update_invoice(db, inv, payload.model_dump(exclude_unset=True))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    invalidate_rag_cache()
+    return InvoiceOut(**serialize_invoice(db, inv))
+
+
+@app.post("/api/invoices/{invoice_id}/issue", response_model=InvoiceOut)
+def issue_invoice_endpoint(
+    invoice_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    inv = db.query(Invoice).filter(Invoice.id == invoice_id).first()
+    if not inv:
+        raise HTTPException(status_code=404, detail="Invoice not found")
+    try:
+        inv = issue_invoice(db, inv)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    invalidate_rag_cache()
+    return InvoiceOut(**serialize_invoice(db, inv))
+
+
+@app.post("/api/invoices/{invoice_id}/payments", response_model=InvoiceOut)
+def record_invoice_payment_endpoint(
+    invoice_id: int,
+    payload: InvoicePaymentIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    inv = db.query(Invoice).filter(Invoice.id == invoice_id).first()
+    if not inv:
+        raise HTTPException(status_code=404, detail="Invoice not found")
+    try:
+        inv = record_invoice_payment(
+            db,
+            inv,
+            amount=payload.amount,
+            method=payload.method,
+            reference=payload.reference,
+            paid_at=payload.paidAt,
+            recorded_by=current_user.full_name,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    invalidate_rag_cache()
+    return InvoiceOut(**serialize_invoice(db, inv))
+
+
+@app.post("/api/invoices/{invoice_id}/void", response_model=InvoiceOut)
+def void_invoice_endpoint(
+    invoice_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    inv = db.query(Invoice).filter(Invoice.id == invoice_id).first()
+    if not inv:
+        raise HTTPException(status_code=404, detail="Invoice not found")
+    try:
+        inv = void_invoice(db, inv)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    invalidate_rag_cache()
+    return InvoiceOut(**serialize_invoice(db, inv))
+
+
+@app.get("/api/invoices/{invoice_id}/pdf")
+def download_invoice_pdf(
+    invoice_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    inv = db.query(Invoice).filter(Invoice.id == invoice_id).first()
+    if not inv:
+        raise HTTPException(status_code=404, detail="Invoice not found")
+    inv_data = serialize_invoice(db, inv)
+    pdf_bytes = generate_invoice_pdf(inv_data)
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{inv_data["invoiceNumber"]}.pdf"'
+        },
     )
 
 

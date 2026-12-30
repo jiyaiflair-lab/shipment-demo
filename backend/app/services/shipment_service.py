@@ -85,7 +85,7 @@ def next_shipment_id(db: Session) -> str:
 
 def next_order_ref(db: Session) -> str:
     count = db.query(Shipment).count()
-    return f"PO-US-{8500 + count + 1}"
+    return f"REF-US-{8500 + count + 1}"
 
 
 def create_scored_shipment(db: Session, data: dict[str, Any]) -> Shipment:

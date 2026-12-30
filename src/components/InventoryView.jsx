@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, CheckCircle2, PackageCheck, Plus, RefreshCw, ShoppingCart, X } from 'lucide-react';
+import { AlertCircle, ArrowRight, PackageCheck, Plus, RefreshCw, X } from 'lucide-react';
 import { api } from '../api/client';
-import PurchaseOrdersPanel from './PurchaseOrdersPanel';
 import { AiBadge, StatusPill, formatCurrency } from './ui';
 
 const CATEGORIES = ['Apparel', 'Footwear', 'Electronics', 'Home & Kitchen', 'Beauty', 'Cold-Chain'];
@@ -465,16 +464,12 @@ function ForecastChart({ series, safetyStock, darkMode }) {
 export default function InventoryView({
   inventory,
   hubs = [],
-  purchaseOrders = [],
-  userName,
   searchQuery,
   darkMode,
   backendConnected,
   onCreateInventory,
-  onDraftPo,
   onForecastAll,
-  onSendPo,
-  onReceivePo,
+  onOpenProcurement,
 }) {
   const [selectedSku, setSelectedSku] = useState(inventory[0]?.sku);
   const [addOpen, setAddOpen] = useState(false);
@@ -797,18 +792,13 @@ export default function InventoryView({
             </div>
 
             <div className="mt-5">
-              {active.poDrafted ? (
-                <div className="flex items-center justify-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 py-2.5 text-xs font-medium text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
-                  <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                  Purchase Order Drafted
-                </div>
-              ) : viewData.recommendedReorder > 0 ? (
+              {viewData.recommendedReorder > 0 ? (
                 <button
-                  onClick={() => onDraftPo(active.sku)}
+                  onClick={() => onOpenProcurement && onOpenProcurement()}
                   className="flex w-full items-center justify-center gap-2 rounded-lg bg-slate-900 py-2.5 text-xs font-medium text-white transition hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-500"
                 >
-                  <ShoppingCart className="h-3.5 w-3.5" />
-                  Approve &amp; Draft PO ({viewData.recommendedReorder} units)
+                  Open Procurement &amp; Invoices
+                  <ArrowRight className="h-3.5 w-3.5" />
                 </button>
               ) : (
                 <div className="flex items-center justify-center gap-2 rounded-lg border border-slate-200 bg-slate-50 py-2.5 text-xs font-medium text-slate-600 dark:border-slate-800 dark:bg-slate-950/50 dark:text-slate-400">
@@ -820,15 +810,6 @@ export default function InventoryView({
           </div>
         </div>
       )}
-
-      {/* Purchase Orders & Replenishment Lifecycle */}
-      <PurchaseOrdersPanel
-        purchaseOrders={purchaseOrders}
-        backendConnected={backendConnected}
-        userName={userName}
-        onSendPo={onSendPo}
-        onReceivePo={onReceivePo}
-      />
 
       <AddInventoryModal
         open={addOpen}
